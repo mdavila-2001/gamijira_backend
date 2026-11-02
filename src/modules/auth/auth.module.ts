@@ -9,9 +9,13 @@ import { JwtStrategy } from './strategies/jwt.strategy.js';
 @Module({
   imports: [
     PassportModule.register({ defaultStrategy: 'jwt' }),
-    JwtModule.register({
-      secret: process.env.JWT_SECRET || 'dev_jwt_secret_change_in_production_key_12345',
-      signOptions: { expiresIn: '1d' },
+    JwtModule.registerAsync({
+      useFactory: () => ({
+        secret: process.env.JWT_SECRET || 'dev_jwt_secret_change_in_production_key_12345',
+        signOptions: {
+          expiresIn: (process.env.JWT_EXPIRES_IN as any) || '1d',
+        },
+      }),
     }),
     UsersModule,
   ],

@@ -1,0 +1,62 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { GetUser } from '../../common/decorators/get-user.decorator.js';
+import { ProjectRoles } from '../../common/decorators/project-roles.decorator.js';
+import { ProjectRole } from '../../common/enums/project-role.enum.js';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
+import { ProjectRoleGuard } from '../../common/guards/project-role.guard.js';
+import { TodayActivityItem } from './dto/activity-response.dto.js';
+import { CompleteActivityDto } from './dto/complete-activity.dto.js';
+import { CompletionResponseDto } from './dto/completion-response.dto.js';
+import { CreateActivityDto } from './dto/create-activity.dto.js';
+import { TodayActivitiesQueryDto } from './dto/today-activities-query.dto.js';
+import { Activity } from './entities/activity.entity.js';
+import { ActivitiesService } from './services/activities.service.js';
+
+@Controller('projects/:projectId/activities')
+@UseGuards(JwtAuthGuard, ProjectRoleGuard)
+export class ActivitiesController {
+  constructor(private readonly activitiesService: ActivitiesService) {}
+
+  @Post()
+  @ProjectRoles(ProjectRole.OWNER, ProjectRole.MEMBER)
+  @HttpCode(HttpStatus.CREATED)
+  async create(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Body() dto: CreateActivityDto,
+  ): Promise<Activity> {
+    return this.activitiesService.createActivity(projectId, dto);
+  }
+
+  @Get('today')
+  @ProjectRoles(ProjectRole.OWNER, ProjectRole.MEMBER, ProjectRole.VIEWER)
+  @HttpCode(HttpStatus.OK)
+  async getToday(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Query() query: TodayActivitiesQueryDto,
+  ): Promise<TodayActivityItem[]> {
+    return this.activitiesService.getTodayActivities(projectId, query.date);
+  }
+
+  @Post(':activityId/complete')
+  @HttpCode(HttpStatus.OK)
+  @ProjectRoles(ProjectRole.OWNER, ProjectRole.MEMBER)
+  async complete(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Param('activityId', ParseUUIDPipe) activityId: string,
+    @GetUser('userId') userId: string,
+    @Body() dto: CompleteActivityDto,
+  ): Promise<CompletionResponseDto> {
+    return this.activitiesService.completeActivity(projectId, activityId, userId, dto);
+  }
+}

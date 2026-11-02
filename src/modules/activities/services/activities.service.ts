@@ -1,0 +1,311 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
+import { ACTIVITY_MESSAGES } from '../../../common/constants/activity-messages.constant.js';
+import { GAMIFICATION_MESSAGES } from '../../../common/constants/gamification-messages.constant.js';
+import { ActivityType } from '../../../common/enums/activity-type.enum.js';
+import { LogStatus } from '../../../common/enums/log-status.enum.js';
+import { ProjectRole } from '../../../common/enums/project-role.enum.js';
+import { GamificationCalculatorService } from '../../gamification/services/gamification-calculator.service.js';
+import { ProjectMember } from '../../projects/entities/project-member.entity.js';
+import { User } from '../../users/entities/user.entity.js';
+import { TodayActivityItem } from '../dto/activity-response.dto.js';
+import { CompleteActivityDto } from '../dto/complete-activity.dto.js';
+import { CompletionResponseDto } from '../dto/completion-response.dto.js';
+import { CreateActivityDto } from '../dto/create-activity.dto.js';
+import { ActivityLog } from '../entities/activity-log.entity.js';
+import { Activity } from '../entities/activity.entity.js';
+import { RecurrenceEvaluatorService } from './recurrence-evaluator.service.js';
+
+interface RawTodayActivityRow {
+  activityId: string;
+  title: string;
+  description: string | null;
+  activityType: ActivityType;
+  xpReward: number;
+  assignedTo: string | null;
+  assignedUsername: string | null;
+  logId: string;
+  executionDate: string;
+  status: TodayActivityItem['status'];
+  xpEarned: number;
+  completedAt: Date | null;
+}
+
+@Injectable()
+export class ActivitiesService {
+  constructor(
+    @InjectRepository(Activity)
+    private readonly activityRepository: Repository<Activity>,
+    private readonly dataSource: DataSource,
+    private readonly recurrenceEvaluator: RecurrenceEvaluatorService,
+    private readonly gamificationCalculator: GamificationCalculatorService,
+  ) {}
+
+  async createActivity(projectId: string, dto: CreateActivityDto): Promise<Activity> {
+    if (dto.assignedTo) {
+      await this.verifyUserIsProjectMember(projectId, dto.assignedTo);
+    }
+
+    const activity = this.activityRepository.create({
+      projectId,
+      assignedTo: dto.assignedTo ?? null,
+      title: dto.title,
+      description: dto.description ?? null,
+      activityType: dto.activityType,
+      recurrencePattern:
+        dto.activityType === ActivityType.RECURRING ? (dto.recurrencePattern ?? null) : null,
+      dueDate: dto.activityType === ActivityType.ONCE ? (dto.dueDate ?? null) : null,
+      xpReward: dto.xpReward ?? 50,
+      isActive: true,
+    });
+
+    const savedActivity = await this.activityRepository.save(activity);
+
+    const todayStr = this.getTodayIsoString();
+    if (savedActivity.activityType === ActivityType.ONCE && savedActivity.dueDate === todayStr) {
+      await this.idempotentInsertActivityLog(
+        savedActivity.id,
+        savedActivity.assignedTo,
+        todayStr,
+      );
+    }
+
+    return savedActivity;
+  }
+
+  async getTodayActivities(
+    projectId: string,
+    targetDate?: string,
+  ): Promise<TodayActivityItem[]> {
+    const targetDateStr = targetDate ?? this.getTodayIsoString();
+
+    const activeActivities = await this.activityRepository.find({
+      where: { projectId, isActive: true },
+    });
+
+    const applicableActivities = activeActivities.filter((act) =>
+      this.recurrenceEvaluator.shouldExecuteOnDate(act, targetDateStr),
+    );
+
+    for (const act of applicableActivities) {
+      await this.idempotentInsertActivityLog(act.id, act.assignedTo, targetDateStr);
+    }
+
+    return this.queryTodayActivitiesWithLogs(projectId, targetDateStr);
+  }
+
+  public async completeActivity(
+    projectId: string,
+    activityId: string,
+    actingUserId: string,
+    dto: CompleteActivityDto,
+  ): Promise<CompletionResponseDto> {
+    const targetDate = dto.executionDate || this.getTodayIsoString();
+
+    return this.dataSource.transaction(async (manager: EntityManager) => {
+      const activity = await manager.findOne(Activity, {
+        where: { id: activityId, projectId, isActive: true },
+      });
+
+      if (!activity) {
+        throw new NotFoundException(GAMIFICATION_MESSAGES.ACTIVITY_NOT_IN_PROJECT);
+      }
+
+      await this.validateAssignmentPermissions(manager, projectId, activity, actingUserId);
+
+      const beneficiaryUserId = activity.assignedTo ?? actingUserId;
+
+      const log = await this.lockOrCreateActivityLog(
+        manager,
+        activityId,
+        beneficiaryUserId,
+        targetDate,
+      );
+
+      if (log.status === LogStatus.COMPLETED) {
+        throw new ConflictException(GAMIFICATION_MESSAGES.ALREADY_COMPLETED);
+      }
+
+      const user = await this.lockUserRecord(manager, beneficiaryUserId);
+
+      const progress = this.gamificationCalculator.calculateGamificationProgress(
+        user.lastCompletedDate,
+        targetDate,
+        user.currentStreak,
+        activity.xpReward,
+        user.totalXp,
+        user.currentLevel,
+      );
+
+      log.status = LogStatus.COMPLETED;
+      log.xpEarned = progress.earnedXp;
+      log.completedAt = new Date();
+      log.userId = beneficiaryUserId;
+      await manager.save(ActivityLog, log);
+
+      user.totalXp = progress.newTotalXp;
+      user.currentLevel = progress.newLevel;
+      user.currentStreak = progress.newStreak;
+      user.lastCompletedDate = new Date(`${targetDate}T00:00:00Z`);
+      await manager.save(User, user);
+
+      return {
+        logId: log.id,
+        activityId: activity.id,
+        status: log.status,
+        xpEarned: progress.earnedXp,
+        baseXp: activity.xpReward,
+        streakMultiplier: progress.streakMultiplier,
+        currentStreak: progress.newStreak,
+        newTotalXp: user.totalXp,
+        currentLevel: user.currentLevel,
+        levelUp: progress.levelUp,
+        completedAt: log.completedAt,
+      };
+    });
+  }
+
+  private async validateAssignmentPermissions(
+    manager: EntityManager,
+    projectId: string,
+    activity: Activity,
+    actingUserId: string,
+  ): Promise<void> {
+    if (activity.assignedTo && activity.assignedTo !== actingUserId) {
+      const member = await manager.findOne(ProjectMember, {
+        where: { projectId, userId: actingUserId },
+      });
+      if (!member || member.role !== ProjectRole.OWNER) {
+        throw new ForbiddenException(GAMIFICATION_MESSAGES.NOT_ASSIGNED_OR_OWNER);
+      }
+    }
+  }
+
+  private async lockOrCreateActivityLog(
+    manager: EntityManager,
+    activityId: string,
+    beneficiaryUserId: string,
+    targetDate: string,
+  ): Promise<ActivityLog> {
+    let log = await manager
+      .createQueryBuilder(ActivityLog, 'log')
+      .setLock('pessimistic_write')
+      .where('log.activity_id = :activityId AND log.execution_date = :targetDate', {
+        activityId,
+        targetDate,
+      })
+      .getOne();
+
+    if (!log) {
+      log = manager.create(ActivityLog, {
+        activityId,
+        userId: beneficiaryUserId,
+        executionDate: targetDate,
+        status: LogStatus.PENDING,
+        xpEarned: 0,
+      });
+      log = await manager.save(ActivityLog, log);
+    }
+
+    return log;
+  }
+
+  private async lockUserRecord(manager: EntityManager, userId: string): Promise<User> {
+    const user = await manager
+      .createQueryBuilder(User, 'user')
+      .setLock('pessimistic_write')
+      .where('user.id = :userId', { userId })
+      .getOne();
+
+    if (!user) {
+      throw new NotFoundException(GAMIFICATION_MESSAGES.BENEFICIARY_USER_NOT_FOUND);
+    }
+
+    return user;
+  }
+
+  private async verifyUserIsProjectMember(
+    projectId: string,
+    userId: string,
+  ): Promise<void> {
+    const query = `
+      SELECT 1 FROM project_members
+      WHERE project_id = $1 AND user_id = $2
+      LIMIT 1;
+    `;
+    const records = (await this.dataSource.query(query, [projectId, userId])) as unknown[];
+    if (records.length === 0) {
+      throw new BadRequestException(ACTIVITY_MESSAGES.ASSIGNED_USER_NOT_MEMBER);
+    }
+  }
+
+  private async idempotentInsertActivityLog(
+    activityId: string,
+    userId: string | null,
+    executionDate: string,
+  ): Promise<void> {
+    const query = `
+      INSERT INTO activity_logs (activity_id, user_id, execution_date, status)
+      VALUES ($1, $2, $3, 'PENDING')
+      ON CONFLICT (activity_id, execution_date) DO NOTHING;
+    `;
+    await this.dataSource.query(query, [activityId, userId, executionDate]);
+  }
+
+  private async queryTodayActivitiesWithLogs(
+    projectId: string,
+    executionDate: string,
+  ): Promise<TodayActivityItem[]> {
+    const query = `
+      SELECT 
+        a.id AS "activityId",
+        a.title,
+        a.description,
+        a.activity_type AS "activityType",
+        a.xp_reward AS "xpReward",
+        a.assigned_to AS "assignedTo",
+        u.username AS "assignedUsername",
+        l.id AS "logId",
+        l.execution_date AS "executionDate",
+        l.status AS "status",
+        l.xp_earned AS "xpEarned",
+        l.completed_at AS "completedAt"
+      FROM activities a
+      LEFT JOIN users u ON a.assigned_to = u.id
+      INNER JOIN activity_logs l ON l.activity_id = a.id AND l.execution_date = $2
+      WHERE a.project_id = $1 AND a.is_active = TRUE
+      ORDER BY l.status ASC, a.created_at ASC;
+    `;
+
+    const rows = (await this.dataSource.query(query, [
+      projectId,
+      executionDate,
+    ])) as RawTodayActivityRow[];
+
+    return rows.map((row) => ({
+      activityId: row.activityId,
+      title: row.title,
+      description: row.description,
+      activityType: row.activityType,
+      xpReward: Number(row.xpReward),
+      assignedTo: row.assignedTo,
+      assignedUsername: row.assignedUsername,
+      logId: row.logId,
+      executionDate: String(row.executionDate),
+      status: row.status,
+      xpEarned: Number(row.xpEarned),
+      completedAt: row.completedAt,
+    }));
+  }
+
+  public getTodayIsoString(): string {
+    return new Date().toISOString().split('T')[0];
+  }
+}

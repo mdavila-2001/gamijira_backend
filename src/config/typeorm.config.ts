@@ -1,16 +1,39 @@
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
+import { ActivityLog } from '../modules/activities/entities/activity-log.entity.js';
+import { Activity } from '../modules/activities/entities/activity.entity.js';
 import { ProjectMember } from '../modules/projects/entities/project-member.entity.js';
 import { Project } from '../modules/projects/entities/project.entity.js';
 import { User } from '../modules/users/entities/user.entity.js';
 
-export const getTypeOrmConfig = (): TypeOrmModuleOptions => ({
-  type: 'postgres',
-  host: process.env.DB_HOST || 'localhost',
-  port: Number.parseInt(process.env.DB_PORT || '5432', 10),
-  username: process.env.DB_USER || 'postgres',
-  password: process.env.DB_PASSWORD || 'postgres',
-  database: process.env.DB_NAME || 'gamijira',
-  entities: [User, Project, ProjectMember],
-  synchronize: process.env.NODE_ENV !== 'production',
-  logging: process.env.NODE_ENV === 'development',
-});
+export const getTypeOrmConfig = (): TypeOrmModuleOptions => {
+  const isSslEnabled =
+    process.env.DB_SSL === 'true' ||
+    process.env.DB_HOST?.includes('neon.tech') ||
+    Boolean(process.env.DATABASE_URL?.includes('sslmode=require'));
+
+  const sslOption = isSslEnabled ? { rejectUnauthorized: false } : false;
+
+  const baseConfig = {
+    type: 'postgres' as const,
+    entities: [User, Project, ProjectMember, Activity, ActivityLog],
+    synchronize: process.env.NODE_ENV !== 'production',
+    logging: process.env.NODE_ENV === 'development',
+    ssl: sslOption,
+  };
+
+  if (process.env.DATABASE_URL) {
+    return {
+      ...baseConfig,
+      url: process.env.DATABASE_URL,
+    };
+  }
+
+  return {
+    ...baseConfig,
+    host: process.env.DB_HOST || 'localhost',
+    port: Number.parseInt(process.env.DB_PORT || '5432', 10),
+    username: process.env.DB_USER || 'postgres',
+    password: process.env.DB_PASSWORD || 'postgres',
+    database: process.env.DB_NAME || 'gamijira',
+  };
+};

@@ -1,0 +1,8 @@
+export const ACTIVITY_MESSAGES = {
+  ASSIGNED_USER_NOT_MEMBER: 'Assigned user is not a member of this project',
+  RECURRENCE_PATTERN_REQUIRED: 'recurrencePattern is mandatory when activityType is RECURRING',
+  DUE_DATE_REQUIRED: 'dueDate is mandatory when activityType is ONCE',
+  ACTIVITY_NOT_FOUND: 'Activity not found',
+  INVALID_DATE_FORMAT: 'Date must be a valid ISO 8601 string',
+} as const;
+
