@@ -1,0 +1,109 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { PROJECT_MESSAGES } from '../../common/constants/project-messages.constant.js';
+import { ProjectRole } from '../../common/enums/project-role.enum.js';
+import { AddMemberDto } from './dto/add-member.dto.js';
+import { CreateProjectDto } from './dto/create-project.dto.js';
+import {
+  ProjectDetailResponse,
+  UserProjectSummary,
+} from './dto/project-response.dto.js';
+import { ProjectMember } from './entities/project-member.entity.js';
+import { Project } from './entities/project.entity.js';
+import { ProjectsRepository } from './projects.repository.js';
+
+interface PostgresError {
+  code?: string;
+  message?: string;
+}
+
+function isPostgresError(error: unknown): error is PostgresError {
+  return typeof error === 'object' && error !== null && 'code' in error;
+}
+
+@Injectable()
+export class ProjectsService {
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly projectsRepository: ProjectsRepository,
+  ) {}
+
+  async createProject(userId: string, dto: CreateProjectDto): Promise<Project> {
+    return this.dataSource.transaction(async (manager) => {
+      const projectEntity = manager.create(Project, {
+        name: dto.name,
+        description: dto.description ?? null,
+        ownerId: userId,
+        isArchived: false,
+      });
+
+      const savedProject = await manager.save(Project, projectEntity);
+
+      const memberEntity = manager.create(ProjectMember, {
+        projectId: savedProject.id,
+        userId,
+        role: ProjectRole.OWNER,
+      });
+
+      await manager.save(ProjectMember, memberEntity);
+
+      return savedProject;
+    });
+  }
+
+  async findAllUserProjects(userId: string): Promise<UserProjectSummary[]> {
+    return this.projectsRepository.getUserProjects(userId);
+  }
+
+  async findProjectById(projectId: string, userId: string): Promise<ProjectDetailResponse> {
+    const membership = await this.projectsRepository.findMemberRecord(projectId, userId);
+    if (!membership) {
+      throw new ForbiddenException(PROJECT_MESSAGES.NOT_PROJECT_MEMBER);
+    }
+
+    const projectDetail = await this.projectsRepository.findProjectByIdWithMembers(projectId);
+    if (!projectDetail) {
+      throw new NotFoundException(PROJECT_MESSAGES.PROJECT_NOT_FOUND);
+    }
+
+    return projectDetail;
+  }
+
+  async addMember(projectId: string, dto: AddMemberDto): Promise<ProjectMember> {
+    const userExists = await this.projectsRepository.checkUserExists(dto.userId);
+    if (!userExists) {
+      throw new NotFoundException(PROJECT_MESSAGES.TARGET_USER_NOT_FOUND);
+    }
+
+    const assignedRole = dto.role ?? ProjectRole.MEMBER;
+
+    try {
+      return await this.projectsRepository.addMember(projectId, dto.userId, assignedRole);
+    } catch (error: unknown) {
+      if (isPostgresError(error) && error.code === '23505') {
+        throw new ConflictException(PROJECT_MESSAGES.USER_ALREADY_MEMBER);
+      }
+      throw error;
+    }
+  }
+
+  async removeMember(projectId: string, targetUserId: string): Promise<void> {
+    const membership = await this.projectsRepository.findMemberRecord(projectId, targetUserId);
+    if (!membership) {
+      throw new NotFoundException(PROJECT_MESSAGES.MEMBER_NOT_FOUND);
+    }
+
+    if (membership.role === ProjectRole.OWNER) {
+      throw new BadRequestException(PROJECT_MESSAGES.CANNOT_REMOVE_OWNER);
+    }
+
+    await this.projectsRepository.deleteMember(membership.id);
+  }
+}
+

@@ -6,6 +6,7 @@ import { AppService } from './app.service.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { getTypeOrmConfig } from './config/typeorm.config.js';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { ProjectsModule } from './modules/projects/projects.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 
 @Module({
@@ -13,6 +14,7 @@ import { UsersModule } from './modules/users/users.module.js';
     TypeOrmModule.forRoot(getTypeOrmConfig()),
     UsersModule,
     AuthModule,
+    ProjectsModule,
   ],
   controllers: [AppController],
   providers: [
