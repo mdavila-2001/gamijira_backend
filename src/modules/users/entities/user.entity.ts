@@ -1,0 +1,65 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  PrimaryGeneratedColumn,
+  UpdateDateColumn,
+} from 'typeorm';
+import { SystemRole } from '../../../common/enums/system-role.enum.js';
+
+@Entity({ name: 'users' })
+export class User {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column({ type: 'varchar', length: 255, unique: true, nullable: false })
+  email: string;
+
+  @Column({ type: 'varchar', length: 50, unique: true, nullable: false })
+  username: string;
+
+  @Column({ name: 'password_hash', type: 'varchar', length: 255, nullable: false, select: false })
+  passwordHash: string;
+
+  @Column({ name: 'first_name', type: 'varchar', length: 100, nullable: false })
+  firstName: string;
+
+  @Column({ name: 'middle_name', type: 'varchar', length: 100, nullable: true })
+  middleName: string | null;
+
+  @Column({ name: 'paternal_surname', type: 'varchar', length: 100, nullable: false })
+  paternalSurname: string;
+
+  @Column({ name: 'maternal_surname', type: 'varchar', length: 100, nullable: true })
+  maternalSurname: string | null;
+
+  @Column({
+    name: 'system_role',
+    type: 'enum',
+    enum: SystemRole,
+    default: SystemRole.USER,
+  })
+  systemRole: SystemRole;
+
+  @Column({ name: 'total_xp', type: 'int', default: 0 })
+  totalXp: number;
+
+  @Column({ name: 'current_level', type: 'int', default: 1 })
+  currentLevel: number;
+
+  @Column({ name: 'current_streak', type: 'int', default: 0 })
+  currentStreak: number;
+
+  @Column({ name: 'last_completed_date', type: 'date', nullable: true })
+  lastCompletedDate: Date | null;
+
+  @Column({ name: 'is_active', type: 'boolean', default: true })
+  isActive: boolean;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt: Date;
+}
+

@@ -1,0 +1,111 @@
+import { ConflictException, Injectable } from '@nestjs/common';
+import { SystemRole } from '../../common/enums/system-role.enum.js';
+import {
+  AuthenticatedUserDbRecord,
+  CreateUserData,
+  UserDbRecord,
+  UsersRepository,
+} from './users.repository.js';
+
+export interface CreatedUserResponse {
+  id: string;
+  email: string;
+  username: string;
+  firstName: string;
+  middleName: string | null;
+  paternalSurname: string;
+  maternalSurname: string | null;
+  systemRole: SystemRole;
+  totalXp: number;
+  currentLevel: number;
+  createdAt: Date;
+}
+
+export interface AuthenticatedUserResponse {
+  id: string;
+  email: string;
+  username: string;
+  systemRole: SystemRole;
+  totalXp: number;
+  currentLevel: number;
+  isActive: boolean;
+}
+
+interface PostgresError {
+  code?: string;
+  message?: string;
+}
+
+function isPostgresError(error: unknown): error is PostgresError {
+  return typeof error === 'object' && error !== null && 'code' in error;
+}
+
+@Injectable()
+export class UsersService {
+  constructor(private readonly usersRepository: UsersRepository) {}
+
+  async create(data: CreateUserData): Promise<CreatedUserResponse> {
+    try {
+      const record: UserDbRecord = await this.usersRepository.createUserWithPgcrypto(data);
+      return this.mapToCreatedUserResponse(record);
+    } catch (error: unknown) {
+      if (isPostgresError(error) && error.code === '23505') {
+        throw new ConflictException('Email or username already exists');
+      }
+      throw error;
+    }
+  }
+
+  async validateCredentials(
+    email: string,
+    password: string,
+  ): Promise<AuthenticatedUserResponse | null> {
+    const record: AuthenticatedUserDbRecord | null =
+      await this.usersRepository.validateUserCredentials(email, password);
+
+    if (!record) {
+      return null;
+    }
+
+    return this.mapToAuthenticatedUserResponse(record);
+  }
+
+  async findById(id: string): Promise<AuthenticatedUserResponse | null> {
+    const record: AuthenticatedUserDbRecord | null = await this.usersRepository.findById(id);
+    if (!record) {
+      return null;
+    }
+    return this.mapToAuthenticatedUserResponse(record);
+  }
+
+  private mapToCreatedUserResponse(record: UserDbRecord): CreatedUserResponse {
+    return {
+      id: record.id,
+      email: record.email,
+      username: record.username,
+      firstName: record.first_name,
+      middleName: record.middle_name,
+      paternalSurname: record.paternal_surname,
+      maternalSurname: record.maternal_surname,
+      systemRole: record.system_role,
+      totalXp: Number(record.total_xp),
+      currentLevel: Number(record.current_level),
+      createdAt: record.created_at,
+    };
+  }
+
+  private mapToAuthenticatedUserResponse(
+    record: AuthenticatedUserDbRecord,
+  ): AuthenticatedUserResponse {
+    return {
+      id: record.id,
+      email: record.email,
+      username: record.username,
+      systemRole: record.system_role,
+      totalXp: Number(record.total_xp),
+      currentLevel: Number(record.current_level),
+      isActive: Boolean(record.is_active),
+    };
+  }
+}
+
