@@ -5,6 +5,7 @@ import {
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
+  type Relation,
   Unique,
 } from 'typeorm';
 import { LogStatus } from '../../../common/enums/log-status.enum.js';
@@ -44,10 +45,10 @@ export class ActivityLog {
 
   @ManyToOne(() => Activity, (activity) => activity.logs, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'activity_id' })
-  activity?: Activity;
+  activity?: Relation<Activity>;
 
   @ManyToOne(() => User, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'user_id' })
-  user?: User | null;
+  user?: Relation<User | null>;
 }
 

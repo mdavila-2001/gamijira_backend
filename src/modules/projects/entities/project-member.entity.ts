@@ -5,6 +5,7 @@ import {
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
+  type Relation,
   Unique,
 } from 'typeorm';
 import { ProjectRole } from '../../../common/enums/project-role.enum.js';
@@ -35,10 +36,10 @@ export class ProjectMember {
 
   @ManyToOne(() => Project, (project) => project.members, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'project_id' })
-  project?: Project;
+  project?: Relation<Project>;
 
   @ManyToOne(() => User, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'user_id' })
-  user?: User;
+  user?: Relation<User>;
 }
 

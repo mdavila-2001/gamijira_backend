@@ -9,6 +9,7 @@ import { ActivitiesModule } from './modules/activities/activities.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { GamificationModule } from './modules/gamification/gamification.module.js';
 import { ProjectsModule } from './modules/projects/projects.module.js';
+import { ReportsModule } from './modules/reports/reports.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 
 @Module({
@@ -21,6 +22,7 @@ import { UsersModule } from './modules/users/users.module.js';
     ProjectsModule,
     ActivitiesModule,
     GamificationModule,
+    ReportsModule,
   ],
   controllers: [AppController],
   providers: [

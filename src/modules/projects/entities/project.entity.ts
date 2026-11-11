@@ -6,6 +6,7 @@ import {
   ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
+  type Relation,
   UpdateDateColumn,
 } from 'typeorm';
 import { User } from '../../users/entities/user.entity.js';
@@ -36,9 +37,9 @@ export class Project {
 
   @ManyToOne(() => User, { onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'owner_id' })
-  owner?: User;
+  owner?: Relation<User>;
 
   @OneToMany(() => ProjectMember, (member) => member.project)
-  members?: ProjectMember[];
+  members?: Relation<ProjectMember[]>;
 }
 

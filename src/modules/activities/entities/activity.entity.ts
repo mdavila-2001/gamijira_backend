@@ -6,6 +6,7 @@ import {
   ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
+  type Relation,
   UpdateDateColumn,
 } from 'typeorm';
 import { ActivityType } from '../../../common/enums/activity-type.enum.js';
@@ -59,13 +60,13 @@ export class Activity {
 
   @ManyToOne(() => Project, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'project_id' })
-  project?: Project;
+  project?: Relation<Project>;
 
   @ManyToOne(() => User, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'assigned_to' })
-  assignedUser?: User | null;
+  assignedUser?: Relation<User | null>;
 
   @OneToMany(() => ActivityLog, (log) => log.activity)
-  logs?: ActivityLog[];
+  logs?: Relation<ActivityLog[]>;
 }
 

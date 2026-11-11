@@ -1,0 +1,166 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { REPORT_MESSAGES } from '../../common/constants/report-messages.constant.js';
+import { DateRangeQueryDto } from './dto/date-range-query.dto.js';
+import { MemberContributionDto } from './dto/member-contribution-response.dto.js';
+import { ProjectSummaryResponseDto } from './dto/project-summary-response.dto.js';
+import { ProjectTrendsResponseDto, TrendDataPointDto } from './dto/project-trends-response.dto.js';
+import {
+  RawMemberContributionRow,
+  RawProjectSummaryRow,
+  RawTrendRow,
+} from './interfaces/raw-report-rows.interface.js';
+
+@Injectable()
+export class ReportsService {
+  constructor(private readonly dataSource: DataSource) {}
+
+  /**
+   * Resumen general cuantitativo del proyecto (KPIs y Gráfica de Dona).
+   */
+  public async getProjectSummary(projectId: string): Promise<ProjectSummaryResponseDto> {
+    const rawResult = (await this.dataSource.query(
+      `
+      SELECT 
+        COUNT(DISTINCT a.id)::int AS "totalActivities",
+        COUNT(DISTINCT CASE WHEN l.status = 'COMPLETED' THEN l.id END)::int AS "completedTasks",
+        COUNT(DISTINCT CASE WHEN l.status = 'PENDING' THEN l.id END)::int AS "pendingTasks",
+        COUNT(DISTINCT CASE WHEN l.status = 'IN_PROGRESS' THEN l.id END)::int AS "inProgressTasks",
+        COALESCE(SUM(l.xp_earned), 0)::int AS "totalXpGenerated",
+        COUNT(DISTINCT pm.user_id)::int AS "activeMembersCount"
+      FROM projects p
+      LEFT JOIN activities a ON a.project_id = p.id AND a.is_active = TRUE
+      LEFT JOIN activity_logs l ON l.activity_id = a.id
+      LEFT JOIN project_members pm ON pm.project_id = p.id
+      WHERE p.id = $1
+      GROUP BY p.id;
+      `,
+      [projectId],
+    )) as RawProjectSummaryRow[];
+
+    if (!rawResult || rawResult.length === 0) {
+      throw new NotFoundException(REPORT_MESSAGES.PROJECT_NOT_FOUND);
+    }
+
+    const row = rawResult[0];
+    const completedTasks = Number(row.completedTasks);
+    const pendingTasks = Number(row.pendingTasks);
+    const inProgressTasks = Number(row.inProgressTasks);
+    const totalScheduled = completedTasks + pendingTasks + inProgressTasks;
+
+    const completionPercentage =
+      totalScheduled > 0 ? Number(((completedTasks / totalScheduled) * 100).toFixed(2)) : 0;
+
+    return {
+      projectId,
+      totalActivities: Number(row.totalActivities),
+      completedTasks,
+      pendingTasks,
+      inProgressTasks,
+      completionPercentage,
+      totalXpGenerated: Number(row.totalXpGenerated),
+      activeMembersCount: Number(row.activeMembersCount),
+    };
+  }
+
+  /**
+   * Tendencias temporales de avance continuo (Gráfica de Líneas / Área).
+   * Genera series de fechas ininterrumpidas mediante generate_series.
+   */
+  public async getProjectTrends(
+    projectId: string,
+    query: DateRangeQueryDto,
+  ): Promise<ProjectTrendsResponseDto> {
+    this.validateDateRange(query.from, query.to);
+
+    const rawSeries = (await this.dataSource.query(
+      `
+      WITH date_range AS (
+        SELECT generate_series($2::date, $3::date, '1 day'::interval)::date AS calendar_date
+      )
+      SELECT 
+        dr.calendar_date::text AS "date",
+        COUNT(CASE WHEN l.status = 'COMPLETED' THEN 1 END)::int AS "completedCount",
+        COUNT(l.id)::int AS "totalScheduledCount",
+        COALESCE(SUM(l.xp_earned), 0)::int AS "xpEarned"
+      FROM date_range dr
+      LEFT JOIN activities a ON a.project_id = $1 AND a.is_active = TRUE
+      LEFT JOIN activity_logs l ON l.activity_id = a.id AND l.execution_date = dr.calendar_date
+      GROUP BY dr.calendar_date
+      ORDER BY dr.calendar_date ASC;
+      `,
+      [projectId, query.from, query.to],
+    )) as RawTrendRow[];
+
+    const series: TrendDataPointDto[] = rawSeries.map((row) => ({
+      date: String(row.date),
+      completedCount: Number(row.completedCount),
+      totalScheduledCount: Number(row.totalScheduledCount),
+      xpEarned: Number(row.xpEarned),
+    }));
+
+    return {
+      projectId,
+      from: query.from,
+      to: query.to,
+      totalDataPoints: series.length,
+      series,
+    };
+  }
+
+  /**
+   * Desglose de aporte y cumplimiento por cada colaborador del proyecto (Gráfica de Barras).
+   */
+  public async getMemberContributions(projectId: string): Promise<MemberContributionDto[]> {
+    const rawRows = (await this.dataSource.query(
+      `
+      SELECT 
+        u.id AS "userId",
+        u.username,
+        TRIM(CONCAT(u.first_name, ' ', COALESCE(u.middle_name, ''), ' ', u.paternal_surname)) AS "fullName",
+        COUNT(a.id)::int AS "assignedTasksCount",
+        COUNT(CASE WHEN l.status = 'COMPLETED' THEN 1 END)::int AS "completedTasksCount",
+        COALESCE(SUM(l.xp_earned), 0)::int AS "totalXpContributed"
+      FROM project_members pm
+      INNER JOIN users u ON u.id = pm.user_id
+      LEFT JOIN activities a ON a.project_id = pm.project_id AND a.assigned_to = u.id AND a.is_active = TRUE
+      LEFT JOIN activity_logs l ON l.activity_id = a.id AND l.user_id = u.id
+      WHERE pm.project_id = $1
+      GROUP BY u.id, u.username, u.first_name, u.middle_name, u.paternal_surname
+      ORDER BY "totalXpContributed" DESC, "completedTasksCount" DESC;
+      `,
+      [projectId],
+    )) as RawMemberContributionRow[];
+
+    return rawRows.map((row) => {
+      const assigned = Number(row.assignedTasksCount);
+      const completed = Number(row.completedTasksCount);
+      const percentage = assigned > 0 ? Number(((completed / assigned) * 100).toFixed(2)) : 0;
+
+      return {
+        userId: row.userId,
+        username: row.username,
+        fullName: row.fullName.replace(/\s+/g, ' '),
+        assignedTasksCount: assigned,
+        completedTasksCount: completed,
+        completionPercentage: percentage,
+        totalXpContributed: Number(row.totalXpContributed),
+      };
+    });
+  }
+
+  private validateDateRange(fromStr: string, toStr: string): void {
+    const from = new Date(`${fromStr}T00:00:00Z`);
+    const to = new Date(`${toStr}T00:00:00Z`);
+
+    if (from.getTime() > to.getTime()) {
+      throw new BadRequestException(REPORT_MESSAGES.INVALID_DATE_RANGE);
+    }
+
+    const diffDays = Math.round((to.getTime() - from.getTime()) / (1000 * 60 * 60 * 24));
+    if (diffDays > 90) {
+      throw new BadRequestException(REPORT_MESSAGES.RANGE_EXCEEDS_MAX_DAYS);
+    }
+  }
+}
+
