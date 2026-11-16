@@ -27,11 +27,12 @@ export class ReportsService {
         COUNT(DISTINCT CASE WHEN l.status = 'PENDING' THEN l.id END)::int AS "pendingTasks",
         COUNT(DISTINCT CASE WHEN l.status = 'IN_PROGRESS' THEN l.id END)::int AS "inProgressTasks",
         COALESCE(SUM(l.xp_earned), 0)::int AS "totalXpGenerated",
-        COUNT(DISTINCT pm.user_id)::int AS "activeMembersCount"
+        (
+          SELECT COUNT(*)::int FROM project_members pm WHERE pm.project_id = p.id
+        ) AS "activeMembersCount"
       FROM projects p
       LEFT JOIN activities a ON a.project_id = p.id AND a.is_active = TRUE
       LEFT JOIN activity_logs l ON l.activity_id = a.id
-      LEFT JOIN project_members pm ON pm.project_id = p.id
       WHERE p.id = $1
       GROUP BY p.id;
       `,
@@ -118,15 +119,25 @@ export class ReportsService {
         u.id AS "userId",
         u.username,
         TRIM(CONCAT(u.first_name, ' ', COALESCE(u.middle_name, ''), ' ', u.paternal_surname)) AS "fullName",
-        COUNT(a.id)::int AS "assignedTasksCount",
-        COUNT(CASE WHEN l.status = 'COMPLETED' THEN 1 END)::int AS "completedTasksCount",
-        COALESCE(SUM(l.xp_earned), 0)::int AS "totalXpContributed"
+        COALESCE(s.assigned, 0)::int AS "assignedTasksCount",
+        COALESCE(s.completed, 0)::int AS "completedTasksCount",
+        COALESCE(s.xp, 0)::int AS "totalXpContributed"
       FROM project_members pm
       INNER JOIN users u ON u.id = pm.user_id
-      LEFT JOIN activities a ON a.project_id = pm.project_id AND a.assigned_to = u.id AND a.is_active = TRUE
-      LEFT JOIN activity_logs l ON l.activity_id = a.id AND l.user_id = u.id
+      LEFT JOIN (
+        -- Una fila por ocurrencia (log). Se atribuye a quien la completó o,
+        -- si sigue pendiente, a quien tiene la actividad asignada.
+        SELECT
+          COALESCE(l.user_id, a.assigned_to) AS user_id,
+          COUNT(*) AS assigned,
+          COUNT(CASE WHEN l.status = 'COMPLETED' THEN 1 END) AS completed,
+          SUM(l.xp_earned) AS xp
+        FROM activity_logs l
+        INNER JOIN activities a ON a.id = l.activity_id
+        WHERE a.project_id = $1 AND a.is_active = TRUE
+        GROUP BY COALESCE(l.user_id, a.assigned_to)
+      ) s ON s.user_id = u.id
       WHERE pm.project_id = $1
-      GROUP BY u.id, u.username, u.first_name, u.middle_name, u.paternal_surname
       ORDER BY "totalXpContributed" DESC, "completedTasksCount" DESC;
       `,
       [projectId],

@@ -12,6 +12,7 @@ import { GAMIFICATION_MESSAGES } from '../../../common/constants/gamification-me
 import { ActivityType } from '../../../common/enums/activity-type.enum.js';
 import { LogStatus } from '../../../common/enums/log-status.enum.js';
 import { ProjectRole } from '../../../common/enums/project-role.enum.js';
+import { SystemRole } from '../../../common/enums/system-role.enum.js';
 import { GamificationCalculatorService } from '../../gamification/services/gamification-calculator.service.js';
 import { ProjectMember } from '../../projects/entities/project-member.entity.js';
 import { User } from '../../users/entities/user.entity.js';
@@ -49,7 +50,15 @@ export class ActivitiesService {
     private readonly gamificationCalculator: GamificationCalculatorService,
   ) {}
 
-  async createActivity(projectId: string, dto: CreateActivityDto): Promise<Activity> {
+  async createActivity(
+    projectId: string,
+    dto: CreateActivityDto,
+    systemRole?: SystemRole,
+  ): Promise<Activity> {
+    if (dto.xpReward !== undefined && systemRole !== SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException(ACTIVITY_MESSAGES.XP_REWARD_ADMIN_ONLY);
+    }
+
     if (dto.assignedTo) {
       await this.verifyUserIsProjectMember(projectId, dto.assignedTo);
     }
@@ -117,7 +126,7 @@ export class ActivitiesService {
         a.description,
         a.activity_type AS "activityType",
         a.recurrence_pattern AS "recurrencePattern",
-        a.due_date AS "dueDate",
+        a.due_date::text AS "dueDate",
         a.xp_reward AS "xpReward",
         a.is_active AS "isActive"
       FROM activities a
@@ -156,7 +165,7 @@ export class ActivitiesService {
         a.assigned_to AS "assignedTo",
         u.username AS "assignedUsername",
         l.id AS "logId",
-        l.execution_date AS "executionDate",
+        l.execution_date::text AS "executionDate",
         l.status AS "status",
         l.xp_earned AS "xpEarned",
         l.completed_at AS "completedAt"
@@ -366,7 +375,7 @@ export class ActivitiesService {
         a.assigned_to AS "assignedTo",
         u.username AS "assignedUsername",
         l.id AS "logId",
-        l.execution_date AS "executionDate",
+        l.execution_date::text AS "executionDate",
         l.status AS "status",
         l.xp_earned AS "xpEarned",
         l.completed_at AS "completedAt"

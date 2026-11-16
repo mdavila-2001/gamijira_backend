@@ -13,6 +13,7 @@ import {
 import { GetUser } from '../../common/decorators/get-user.decorator.js';
 import { ProjectRoles } from '../../common/decorators/project-roles.decorator.js';
 import { ProjectRole } from '../../common/enums/project-role.enum.js';
+import { SystemRole } from '../../common/enums/system-role.enum.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { ProjectRoleGuard } from '../../common/guards/project-role.guard.js';
 import { TodayActivityItem } from './dto/activity-response.dto.js';
@@ -33,9 +34,10 @@ export class ActivitiesController {
   @HttpCode(HttpStatus.CREATED)
   async create(
     @Param('projectId', ParseUUIDPipe) projectId: string,
+    @GetUser('systemRole') systemRole: SystemRole,
     @Body() dto: CreateActivityDto,
   ): Promise<Activity> {
-    return this.activitiesService.createActivity(projectId, dto);
+    return this.activitiesService.createActivity(projectId, dto, systemRole);
   }
 
   @Get('today')

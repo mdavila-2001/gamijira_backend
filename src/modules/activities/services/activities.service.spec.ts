@@ -65,6 +65,36 @@ describe('ActivitiesService', () => {
   });
 
   describe('createActivity', () => {
+    it('should reject xpReward from a non-admin user', async () => {
+      const dto: CreateActivityDto = {
+        title: 'Task con XP',
+        activityType: ActivityType.ONCE,
+        dueDate: '2026-11-10',
+        xpReward: 500,
+      };
+
+      await expect(service.createActivity(projectId, dto, SystemRole.USER)).rejects.toThrow(
+        new ForbiddenException(ACTIVITY_MESSAGES.XP_REWARD_ADMIN_ONLY),
+      );
+      expect(activityRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('should default xpReward to 50 when a non-admin user does not send it', async () => {
+      const dto: CreateActivityDto = {
+        title: 'Task sin XP',
+        activityType: ActivityType.ONCE,
+        dueDate: '2026-11-10',
+      };
+      activityRepository.create.mockImplementation((v: Partial<Activity>) => v);
+      activityRepository.save.mockImplementation((v: Partial<Activity>) => Promise.resolve(v));
+
+      await service.createActivity(projectId, dto, SystemRole.USER);
+
+      expect(activityRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ xpReward: 50 }),
+      );
+    });
+
     it('should throw BadRequestException if assignedTo user is not a member of the project', async () => {
       dataSource.query.mockResolvedValue([]);
 
@@ -76,7 +106,9 @@ describe('ActivitiesService', () => {
         xpReward: 50,
       };
 
-      await expect(service.createActivity(projectId, dto)).rejects.toThrow(
+      await expect(
+        service.createActivity(projectId, dto, SystemRole.SUPER_ADMIN),
+      ).rejects.toThrow(
         new BadRequestException(ACTIVITY_MESSAGES.ASSIGNED_USER_NOT_MEMBER),
       );
     });
@@ -112,7 +144,7 @@ describe('ActivitiesService', () => {
       activityRepository.create.mockReturnValue(mockSavedActivity);
       activityRepository.save.mockResolvedValue(mockSavedActivity);
 
-      const result = await service.createActivity(projectId, dto);
+      const result = await service.createActivity(projectId, dto, SystemRole.SUPER_ADMIN);
 
       expect(activityRepository.create).toHaveBeenCalled();
       expect(activityRepository.save).toHaveBeenCalledWith(mockSavedActivity);

@@ -57,6 +57,6 @@ export class CreateActivityDto {
   @Min(10)
   @Max(500)
   @IsOptional()
-  xpReward: number = 50;
+  xpReward?: number;
 }
 
