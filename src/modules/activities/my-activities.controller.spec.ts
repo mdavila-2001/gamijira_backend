@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActivityType } from '../../common/enums/activity-type.enum.js';
+import { RecurrenceFrequency } from '../../common/enums/recurrence-frequency.enum.js';
 import { LogStatus } from '../../common/enums/log-status.enum.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { TodayActivityItem } from './dto/activity-response.dto.js';
@@ -44,6 +45,7 @@ describe('MyActivitiesController', () => {
         title: 'Daily Standup',
         description: null,
         activityType: ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY },
         xpReward: 50,
         assignedTo: userId,
         assignedUsername: 'jdoe',

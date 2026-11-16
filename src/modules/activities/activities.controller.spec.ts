@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
 import { ActivityType } from '../../common/enums/activity-type.enum.js';
+import { RecurrenceFrequency } from '../../common/enums/recurrence-frequency.enum.js';
 import { LogStatus } from '../../common/enums/log-status.enum.js';
 import { SystemRole } from '../../common/enums/system-role.enum.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
@@ -103,6 +104,7 @@ describe('ActivitiesController', () => {
           title: 'Morning Sync',
           description: null,
           activityType: ActivityType.RECURRING,
+          recurrencePattern: { freq: RecurrenceFrequency.DAILY },
           xpReward: 50,
           assignedTo: null,
           assignedUsername: null,

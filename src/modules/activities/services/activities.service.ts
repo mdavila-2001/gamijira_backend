@@ -22,6 +22,7 @@ import { CompleteActivityDto } from '../dto/complete-activity.dto.js';
 import { CompletionResponseDto } from '../dto/completion-response.dto.js';
 import { CreateActivityDto } from '../dto/create-activity.dto.js';
 import { ActivityLog } from '../entities/activity-log.entity.js';
+import { RecurrencePatternDto } from '../dto/recurrence-pattern.dto.js';
 import { Activity } from '../entities/activity.entity.js';
 import { RecurrenceEvaluatorService } from './recurrence-evaluator.service.js';
 
@@ -31,6 +32,7 @@ interface RawTodayActivityRow {
   title: string;
   description: string | null;
   activityType: ActivityType;
+  recurrencePattern: RecurrencePatternDto | null;
   xpReward: number;
   assignedTo: string | null;
   assignedUsername: string | null;
@@ -166,6 +168,7 @@ export class ActivitiesService {
         a.title,
         a.description,
         a.activity_type AS "activityType",
+        a.recurrence_pattern AS "recurrencePattern",
         a.xp_reward AS "xpReward",
         a.assigned_to AS "assignedTo",
         u.username AS "assignedUsername",
@@ -197,6 +200,7 @@ export class ActivitiesService {
       title: row.title,
       description: row.description,
       activityType: row.activityType,
+      recurrencePattern: row.recurrencePattern ?? null,
       xpReward: Number(row.xpReward),
       assignedTo: row.assignedTo,
       assignedUsername: row.assignedUsername,
@@ -461,6 +465,7 @@ export class ActivitiesService {
         a.title,
         a.description,
         a.activity_type AS "activityType",
+        a.recurrence_pattern AS "recurrencePattern",
         a.xp_reward AS "xpReward",
         a.assigned_to AS "assignedTo",
         u.username AS "assignedUsername",
@@ -486,6 +491,7 @@ export class ActivitiesService {
       title: row.title,
       description: row.description,
       activityType: row.activityType,
+      recurrencePattern: row.recurrencePattern ?? null,
       xpReward: Number(row.xpReward),
       assignedTo: row.assignedTo,
       assignedUsername: row.assignedUsername,

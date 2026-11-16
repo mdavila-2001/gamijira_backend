@@ -239,6 +239,28 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
     expect(items.every((i) => i.executionDate === dueDate)).toBe(true);
   });
 
+  it('today y my-daily devuelven recurrencePattern para que la UI distinga semanal de diaria', async () => {
+    await dataSource.getRepository(Activity).save({
+      projectId,
+      assignedTo: null,
+      title: 'Semanal L-X',
+      activityType: ActivityType.RECURRING,
+      recurrencePattern: { freq: RecurrenceFrequency.WEEKLY, days: [1, 3] },
+      xpReward: 20,
+    });
+    const monday = '2026-11-16';
+
+    const today = await activities.getTodayActivities(projectId, monday);
+    const mine = await activities.getMyDailyActivities(caro.id, monday);
+
+    for (const items of [today, mine]) {
+      const weekly = items.find((i) => i.title === 'Semanal L-X');
+      expect(weekly?.recurrencePattern).toEqual({ freq: 'WEEKLY', days: [1, 3] });
+      const once = items.find((i) => i.activityType === ActivityType.ONCE);
+      expect(once?.recurrencePattern ?? null).toBeNull();
+    }
+  });
+
   it('today devuelve executionDate en formato YYYY-MM-DD', async () => {
     const items = await activities.getTodayActivities(projectId, DAY_1);
 

@@ -1,5 +1,6 @@
 import { ActivityType } from '../../../common/enums/activity-type.enum.js';
 import { LogStatus } from '../../../common/enums/log-status.enum.js';
+import { RecurrencePatternDto } from './recurrence-pattern.dto.js';
 
 export interface TodayActivityItem {
   activityId: string;
@@ -7,6 +8,7 @@ export interface TodayActivityItem {
   title: string;
   description: string | null;
   activityType: ActivityType;
+  recurrencePattern: RecurrencePatternDto | null;
   xpReward: number;
   assignedTo: string | null;
   assignedUsername: string | null;
