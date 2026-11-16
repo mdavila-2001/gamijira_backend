@@ -457,4 +457,52 @@ describe('ActivitiesService', () => {
       }));
     });
   });
+
+  describe('getMyDailyActivities', () => {
+    it('should query user projects activities, instantiate logs and return consolidated items with projectId', async () => {
+      const targetDate = '2026-11-11';
+      const mockActivity: Partial<Activity> = {
+        id: 'act-daily-1',
+        projectId,
+        assignedTo: assignedUserId,
+        title: 'Daily Check',
+        description: null,
+        activityType: ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY },
+        dueDate: null,
+        xpReward: 50,
+        isActive: true,
+      };
+
+      const consolidatedRow = {
+        activityId: 'act-daily-1',
+        projectId,
+        title: 'Daily Check',
+        description: null,
+        activityType: ActivityType.RECURRING,
+        xpReward: 50,
+        assignedTo: assignedUserId,
+        assignedUsername: 'john_dev',
+        logId: 'log-uuid-daily-1',
+        executionDate: targetDate,
+        status: LogStatus.PENDING,
+        xpEarned: 0,
+        completedAt: null,
+      };
+
+      recurrenceEvaluator.shouldExecuteOnDate.mockReturnValue(true);
+
+      dataSource.query
+        .mockResolvedValueOnce([mockActivity])
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce([consolidatedRow]);
+
+      const result = await service.getMyDailyActivities(assignedUserId, targetDate);
+
+      expect(result).toHaveLength(1);
+      expect(result[0].activityId).toBe('act-daily-1');
+      expect(result[0].projectId).toBe(projectId);
+      expect(result[0].status).toBe(LogStatus.PENDING);
+    });
+  });
 });

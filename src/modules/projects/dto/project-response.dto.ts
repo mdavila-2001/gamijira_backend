@@ -9,6 +9,8 @@ export interface UserProjectSummary {
   myRole: ProjectRole;
   createdAt: Date;
   membersCount: number;
+  completedTasksCount?: number;
+  totalTasksCount?: number;
 }
 
 export interface ProjectMemberUser {

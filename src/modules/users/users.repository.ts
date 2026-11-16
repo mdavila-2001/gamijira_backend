@@ -36,6 +36,14 @@ export interface AuthenticatedUserDbRecord {
   is_active: boolean;
 }
 
+export interface UserSearchDbRecord {
+  id: string;
+  email: string;
+  username: string;
+  first_name: string;
+  paternal_surname: string;
+}
+
 @Injectable()
 export class UsersRepository {
   constructor(private readonly dataSource: DataSource) {}
@@ -88,6 +96,28 @@ export class UsersRepository {
 
     const result = (await this.dataSource.query(query, [id])) as AuthenticatedUserDbRecord[];
     return result[0] ?? null;
+  }
+
+  async searchUsers(search?: string): Promise<UserSearchDbRecord[]> {
+    const normalized = search?.trim() || null;
+    const query = `
+      SELECT id, email, username, first_name, paternal_surname
+      FROM users
+      WHERE is_active = TRUE
+        AND (
+          $1::text IS NULL
+          OR email ILIKE '%' || $1 || '%'
+          OR username ILIKE '%' || $1 || '%'
+          OR first_name ILIKE '%' || $1 || '%'
+          OR paternal_surname ILIKE '%' || $1 || '%'
+        )
+      ORDER BY username ASC
+      LIMIT 20;
+    `;
+
+    return (await this.dataSource.query(query, [
+      normalized,
+    ])) as UserSearchDbRecord[];
   }
 }
 

@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -20,6 +21,7 @@ import {
   ProjectDetailResponse,
   UserProjectSummary,
 } from './dto/project-response.dto.js';
+import { UpdateProjectDto } from './dto/update-project.dto.js';
 import { ProjectMember } from './entities/project-member.entity.js';
 import { Project } from './entities/project.entity.js';
 import { ProjectsService } from './projects.service.js';
@@ -53,6 +55,17 @@ export class ProjectsController {
     @GetUser('userId') userId: string,
   ): Promise<ProjectDetailResponse> {
     return this.projectsService.findProjectById(id, userId);
+  }
+
+  @Patch(':id')
+  @UseGuards(ProjectRoleGuard)
+  @ProjectRoles(ProjectRole.OWNER)
+  @HttpCode(HttpStatus.OK)
+  async updateProject(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateProjectDto,
+  ): Promise<Project> {
+    return this.projectsService.updateProject(id, dto);
   }
 
   @Post(':id/members')

@@ -3,6 +3,7 @@ import { LogStatus } from '../../../common/enums/log-status.enum.js';
 
 export interface TodayActivityItem {
   activityId: string;
+  projectId?: string;
   title: string;
   description: string | null;
   activityType: ActivityType;

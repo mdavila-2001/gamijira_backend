@@ -14,6 +14,7 @@ import {
   ProjectDetailResponse,
   UserProjectSummary,
 } from './dto/project-response.dto.js';
+import { UpdateProjectDto } from './dto/update-project.dto.js';
 import { ProjectMember } from './entities/project-member.entity.js';
 import { Project } from './entities/project.entity.js';
 import { ProjectsRepository } from './projects.repository.js';
@@ -104,6 +105,25 @@ export class ProjectsService {
     }
 
     await this.projectsRepository.deleteMember(membership.id);
+  }
+
+  async updateProject(projectId: string, dto: UpdateProjectDto): Promise<Project> {
+    const project = await this.projectsRepository.findProjectById(projectId);
+    if (!project) {
+      throw new NotFoundException(PROJECT_MESSAGES.PROJECT_NOT_FOUND);
+    }
+
+    if (dto.name !== undefined) {
+      project.name = dto.name;
+    }
+    if (dto.description !== undefined) {
+      project.description = dto.description;
+    }
+    if (dto.isArchived !== undefined) {
+      project.isArchived = dto.isArchived;
+    }
+
+    return this.projectsRepository.saveProject(project);
   }
 }
 

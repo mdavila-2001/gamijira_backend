@@ -31,6 +31,8 @@ describe('ProjectsService', () => {
     findMemberRecord: ReturnType<typeof vi.fn>;
     addMember: ReturnType<typeof vi.fn>;
     deleteMember: ReturnType<typeof vi.fn>;
+    findProjectById: ReturnType<typeof vi.fn>;
+    saveProject: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
@@ -44,6 +46,8 @@ describe('ProjectsService', () => {
       findMemberRecord: vi.fn(),
       addMember: vi.fn(),
       deleteMember: vi.fn(),
+      findProjectById: vi.fn(),
+      saveProject: vi.fn(),
     };
 
     service = new ProjectsService(
@@ -287,6 +291,39 @@ describe('ProjectsService', () => {
 
       await service.removeMember('proj-1', 'user-2');
       expect(repository.deleteMember).toHaveBeenCalledWith('m1');
+    });
+  });
+
+  describe('updateProject', () => {
+    it('should throw NotFoundException if project does not exist', async () => {
+      repository.findProjectById.mockResolvedValue(null);
+
+      await expect(
+        service.updateProject('proj-1', { name: 'New Name' }),
+      ).rejects.toThrow(new NotFoundException(PROJECT_MESSAGES.PROJECT_NOT_FOUND));
+    });
+
+    it('should update project fields and save', async () => {
+      const existing: Project = {
+        id: 'proj-1',
+        name: 'Old Name',
+        description: 'Old Desc',
+        ownerId: 'u1',
+        isArchived: false,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      repository.findProjectById.mockResolvedValue(existing);
+      repository.saveProject.mockImplementation(async (p: Project) => p);
+
+      const updated = await service.updateProject('proj-1', {
+        name: 'Updated Name',
+        isArchived: true,
+      });
+
+      expect(updated.name).toBe('Updated Name');
+      expect(updated.isArchived).toBe(true);
+      expect(repository.saveProject).toHaveBeenCalled();
     });
   });
 });

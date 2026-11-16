@@ -6,6 +6,7 @@ import { ProjectMember } from '../projects/entities/project-member.entity.js';
 import { ActivitiesController } from './activities.controller.js';
 import { ActivityLog } from './entities/activity-log.entity.js';
 import { Activity } from './entities/activity.entity.js';
+import { MyActivitiesController } from './my-activities.controller.js';
 import { ActivitiesService } from './services/activities.service.js';
 import { RecurrenceEvaluatorService } from './services/recurrence-evaluator.service.js';
 
@@ -14,7 +15,7 @@ import { RecurrenceEvaluatorService } from './services/recurrence-evaluator.serv
     TypeOrmModule.forFeature([Activity, ActivityLog, ProjectMember]),
     GamificationModule,
   ],
-  controllers: [ActivitiesController],
+  controllers: [ActivitiesController, MyActivitiesController],
   providers: [ActivitiesService, RecurrenceEvaluatorService, ProjectRoleGuard],
   exports: [ActivitiesService, RecurrenceEvaluatorService],
 })

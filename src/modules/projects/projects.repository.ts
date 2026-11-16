@@ -44,7 +44,19 @@ export class ProjectsRepository {
           p.is_archived AS "isArchived",
           pm.role AS "myRole",
           p.created_at AS "createdAt",
-          (SELECT COUNT(*)::int FROM project_members WHERE project_id = p.id) AS "membersCount"
+          (SELECT COUNT(*)::int FROM project_members WHERE project_id = p.id) AS "membersCount",
+          (
+            SELECT COUNT(*)::int
+            FROM activity_logs al
+            INNER JOIN activities a ON a.id = al.activity_id
+            WHERE a.project_id = p.id AND a.is_active = TRUE AND al.status = 'COMPLETED'
+          ) AS "completedTasksCount",
+          (
+            SELECT COUNT(*)::int
+            FROM activity_logs al
+            INNER JOIN activities a ON a.id = al.activity_id
+            WHERE a.project_id = p.id AND a.is_active = TRUE
+          ) AS "totalTasksCount"
       FROM projects p
       INNER JOIN project_members pm ON pm.project_id = p.id
       WHERE pm.user_id = $1 AND p.is_archived = FALSE
@@ -150,6 +162,11 @@ export class ProjectsRepository {
   async findProjectById(projectId: string): Promise<Project | null> {
     const repo = this.dataSource.getRepository(Project);
     return repo.findOne({ where: { id: projectId } });
+  }
+
+  async saveProject(project: Project): Promise<Project> {
+    const repo = this.dataSource.getRepository(Project);
+    return repo.save(project);
   }
 }
 

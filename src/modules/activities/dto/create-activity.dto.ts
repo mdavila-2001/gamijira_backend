@@ -20,6 +20,10 @@ import { RecurrencePatternDto } from './recurrence-pattern.dto.js';
 export class CreateActivityDto {
   @IsUUID()
   @IsOptional()
+  projectId?: string;
+
+  @IsUUID()
+  @IsOptional()
   assignedTo?: string | null;
 
   @IsString()

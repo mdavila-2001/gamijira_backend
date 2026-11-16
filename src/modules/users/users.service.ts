@@ -4,8 +4,17 @@ import {
   AuthenticatedUserDbRecord,
   CreateUserData,
   UserDbRecord,
+  UserSearchDbRecord,
   UsersRepository,
 } from './users.repository.js';
+
+export interface UserSummaryResponse {
+  id: string;
+  email: string;
+  username: string;
+  firstName: string;
+  paternalSurname: string;
+}
 
 export interface CreatedUserResponse {
   id: string;
@@ -76,6 +85,18 @@ export class UsersService {
       return null;
     }
     return this.mapToAuthenticatedUserResponse(record);
+  }
+
+  async searchUsers(search?: string): Promise<UserSummaryResponse[]> {
+    const records: UserSearchDbRecord[] =
+      await this.usersRepository.searchUsers(search);
+    return records.map((r) => ({
+      id: r.id,
+      email: r.email,
+      username: r.username,
+      firstName: r.first_name,
+      paternalSurname: r.paternal_surname,
+    }));
   }
 
   private mapToCreatedUserResponse(record: UserDbRecord): CreatedUserResponse {

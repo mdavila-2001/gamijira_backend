@@ -25,6 +25,7 @@ import { RecurrenceEvaluatorService } from './recurrence-evaluator.service.js';
 
 interface RawTodayActivityRow {
   activityId: string;
+  projectId?: string;
   title: string;
   description: string | null;
   activityType: ActivityType;
@@ -99,6 +100,98 @@ export class ActivitiesService {
     }
 
     return this.queryTodayActivitiesWithLogs(projectId, targetDateStr);
+  }
+
+  async getMyDailyActivities(
+    userId: string,
+    targetDate?: string,
+  ): Promise<TodayActivityItem[]> {
+    const targetDateStr = targetDate ?? this.getTodayIsoString();
+
+    const activitiesQuery = `
+      SELECT 
+        a.id,
+        a.project_id AS "projectId",
+        a.assigned_to AS "assignedTo",
+        a.title,
+        a.description,
+        a.activity_type AS "activityType",
+        a.recurrence_pattern AS "recurrencePattern",
+        a.due_date AS "dueDate",
+        a.xp_reward AS "xpReward",
+        a.is_active AS "isActive"
+      FROM activities a
+      INNER JOIN projects p ON p.id = a.project_id
+      INNER JOIN project_members pm ON pm.project_id = p.id
+      WHERE pm.user_id = $1
+        AND p.is_archived = FALSE
+        AND a.is_active = TRUE
+        AND (a.assigned_to = $1 OR a.assigned_to IS NULL);
+    `;
+
+    const userActivities = (await this.dataSource.query(activitiesQuery, [
+      userId,
+    ])) as Activity[];
+
+    const applicableActivities = userActivities.filter((act) =>
+      this.recurrenceEvaluator.shouldExecuteOnDate(act, targetDateStr),
+    );
+
+    for (const act of applicableActivities) {
+      await this.idempotentInsertActivityLog(
+        act.id,
+        act.assignedTo ?? userId,
+        targetDateStr,
+      );
+    }
+
+    const logsQuery = `
+      SELECT 
+        a.id AS "activityId",
+        a.project_id AS "projectId",
+        a.title,
+        a.description,
+        a.activity_type AS "activityType",
+        a.xp_reward AS "xpReward",
+        a.assigned_to AS "assignedTo",
+        u.username AS "assignedUsername",
+        l.id AS "logId",
+        l.execution_date AS "executionDate",
+        l.status AS "status",
+        l.xp_earned AS "xpEarned",
+        l.completed_at AS "completedAt"
+      FROM activities a
+      INNER JOIN projects p ON p.id = a.project_id
+      INNER JOIN project_members pm ON pm.project_id = p.id
+      LEFT JOIN users u ON a.assigned_to = u.id
+      INNER JOIN activity_logs l ON l.activity_id = a.id AND l.execution_date = $2
+      WHERE pm.user_id = $1
+        AND p.is_archived = FALSE
+        AND a.is_active = TRUE
+        AND (a.assigned_to = $1 OR a.assigned_to IS NULL)
+      ORDER BY l.status ASC, a.created_at ASC;
+    `;
+
+    const rows = (await this.dataSource.query(logsQuery, [
+      userId,
+      targetDateStr,
+    ])) as RawTodayActivityRow[];
+
+    return rows.map((row) => ({
+      activityId: row.activityId,
+      projectId: row.projectId,
+      title: row.title,
+      description: row.description,
+      activityType: row.activityType,
+      xpReward: Number(row.xpReward),
+      assignedTo: row.assignedTo,
+      assignedUsername: row.assignedUsername,
+      logId: row.logId,
+      executionDate: String(row.executionDate),
+      status: row.status,
+      xpEarned: Number(row.xpEarned),
+      completedAt: row.completedAt,
+    }));
   }
 
   public async completeActivity(
