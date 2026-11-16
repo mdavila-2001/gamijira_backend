@@ -140,6 +140,7 @@ export class ActivitiesService {
       INNER JOIN projects p ON p.id = a.project_id
       INNER JOIN project_members pm ON pm.project_id = p.id
       WHERE pm.user_id = $1
+        AND pm.role IN ('OWNER', 'MEMBER')
         AND p.is_archived = FALSE
         AND a.is_active = TRUE
         AND (a.assigned_to = $1 OR a.assigned_to IS NULL);
@@ -183,6 +184,7 @@ export class ActivitiesService {
       LEFT JOIN users u ON a.assigned_to = u.id
       INNER JOIN activity_logs l ON l.activity_id = a.id AND l.execution_date = $2
       WHERE pm.user_id = $1
+        AND pm.role IN ('OWNER', 'MEMBER')
         AND p.is_archived = FALSE
         AND a.is_active = TRUE
         AND (a.assigned_to = $1 OR a.assigned_to IS NULL)

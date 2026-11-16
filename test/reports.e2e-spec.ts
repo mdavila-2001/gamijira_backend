@@ -261,6 +261,33 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
     }
   });
 
+  it('my-daily no incluye proyectos donde el usuario es solo VIEWER', async () => {
+    const lector = await createUser('lector');
+    const otro = await dataSource
+      .getRepository(Project)
+      .save({ name: 'Proyecto ajeno', description: null, ownerId: ana.id });
+    await dataSource.getRepository(ProjectMember).save([
+      { projectId: otro.id, userId: ana.id, role: ProjectRole.OWNER },
+      { projectId: otro.id, userId: lector.id, role: ProjectRole.VIEWER },
+      { projectId: otro.id, userId: beto.id, role: ProjectRole.MEMBER },
+    ]);
+    const day = '2026-11-17';
+    await dataSource.getRepository(Activity).save({
+      projectId: otro.id,
+      assignedTo: null,
+      title: 'Solo para quien puede completar',
+      activityType: ActivityType.ONCE,
+      dueDate: day,
+      xpReward: 10,
+    });
+
+    const delLector = await activities.getMyDailyActivities(lector.id, day);
+    const deBeto = await activities.getMyDailyActivities(beto.id, day);
+
+    expect(delLector).toEqual([]);
+    expect(deBeto.map((i) => i.title)).toContain('Solo para quien puede completar');
+  });
+
   it('today devuelve executionDate en formato YYYY-MM-DD', async () => {
     const items = await activities.getTodayActivities(projectId, DAY_1);
 
