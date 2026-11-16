@@ -18,6 +18,7 @@ describe('ActivitiesController', () => {
   let service: {
     createActivity: ReturnType<typeof vi.fn>;
     getTodayActivities: ReturnType<typeof vi.fn>;
+    listProjectActivities: ReturnType<typeof vi.fn>;
     completeActivity: ReturnType<typeof vi.fn>;
   };
 
@@ -29,6 +30,7 @@ describe('ActivitiesController', () => {
     service = {
       createActivity: vi.fn(),
       getTodayActivities: vi.fn(),
+      listProjectActivities: vi.fn(),
       completeActivity: vi.fn(),
     };
 
@@ -48,6 +50,17 @@ describe('ActivitiesController', () => {
       .compile();
 
     controller = module.get<ActivitiesController>(ActivitiesController);
+  });
+
+  describe('listAll', () => {
+    it('should delegate the full activity listing to ActivitiesService', async () => {
+      service.listProjectActivities.mockResolvedValue([]);
+
+      const result = await controller.listAll(projectId);
+
+      expect(service.listProjectActivities).toHaveBeenCalledWith(projectId);
+      expect(result).toEqual([]);
+    });
   });
 
   describe('create', () => {

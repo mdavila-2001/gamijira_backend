@@ -16,7 +16,7 @@ import { SystemRole } from '../../../common/enums/system-role.enum.js';
 import { GamificationCalculatorService } from '../../gamification/services/gamification-calculator.service.js';
 import { ProjectMember } from '../../projects/entities/project-member.entity.js';
 import { User } from '../../users/entities/user.entity.js';
-import { TodayActivityItem } from '../dto/activity-response.dto.js';
+import { ProjectActivityItem, TodayActivityItem } from '../dto/activity-response.dto.js';
 import { CompleteActivityDto } from '../dto/complete-activity.dto.js';
 import { CompletionResponseDto } from '../dto/completion-response.dto.js';
 import { CreateActivityDto } from '../dto/create-activity.dto.js';
@@ -39,6 +39,9 @@ interface RawTodayActivityRow {
   xpEarned: number;
   completedAt: Date | null;
 }
+
+/** Máximo de días hacia atrás para los que se generan logs de forma retroactiva. */
+const MAX_BACKFILL_DAYS = 90;
 
 @Injectable()
 export class ActivitiesService {
@@ -203,6 +206,89 @@ export class ActivitiesService {
     }));
   }
 
+  /**
+   * Lista todas las actividades activas del proyecto con su programación.
+   */
+  async listProjectActivities(projectId: string): Promise<ProjectActivityItem[]> {
+    const rows = (await this.dataSource.query(
+      `
+      SELECT
+        a.id AS "activityId",
+        a.title,
+        a.description,
+        a.activity_type AS "activityType",
+        a.recurrence_pattern AS "recurrencePattern",
+        a.due_date::text AS "dueDate",
+        a.xp_reward AS "xpReward",
+        a.assigned_to AS "assignedTo",
+        u.username AS "assignedUsername",
+        a.created_at AS "createdAt"
+      FROM activities a
+      LEFT JOIN users u ON u.id = a.assigned_to
+      WHERE a.project_id = $1 AND a.is_active = TRUE
+      ORDER BY a.created_at ASC;
+      `,
+      [projectId],
+    )) as ProjectActivityItem[];
+
+    return rows.map((row) => ({ ...row, xpReward: Number(row.xpReward) }));
+  }
+
+  /**
+   * Genera los logs PENDING de las ocurrencias esperadas entre `from` y `to`
+   * (fechas UTC YYYY-MM-DD), sin pasar de hoy, ni de MAX_BACKFILL_DAYS atrás,
+   * ni antes de la creación de cada actividad. Es idempotente.
+   */
+  async ensureLogsForRange(projectId: string, from: string, to: string): Promise<void> {
+    const today = this.getTodayIsoString();
+    const earliest = this.addDays(today, -MAX_BACKFILL_DAYS);
+    const rangeStart = from < earliest ? earliest : from;
+    const rangeEnd = to > today ? today : to;
+    if (rangeStart > rangeEnd) {
+      return;
+    }
+
+    const activities = await this.activityRepository.find({
+      where: { projectId, isActive: true },
+    });
+
+    const activityIds: string[] = [];
+    const userIds: (string | null)[] = [];
+    const dates: string[] = [];
+
+    for (const activity of activities) {
+      const createdDay = activity.createdAt.toISOString().split('T')[0];
+      const start = createdDay > rangeStart ? createdDay : rangeStart;
+      for (let day = start; day <= rangeEnd; day = this.addDays(day, 1)) {
+        if (this.recurrenceEvaluator.shouldExecuteOnDate(activity, day)) {
+          activityIds.push(activity.id);
+          userIds.push(activity.assignedTo);
+          dates.push(day);
+        }
+      }
+    }
+
+    if (activityIds.length === 0) {
+      return;
+    }
+
+    await this.dataSource.query(
+      `
+      INSERT INTO activity_logs (activity_id, user_id, execution_date)
+      SELECT t.activity_id, t.user_id, t.execution_date
+      FROM unnest($1::uuid[], $2::uuid[], $3::date[]) AS t(activity_id, user_id, execution_date)
+      ON CONFLICT (activity_id, execution_date) DO NOTHING;
+      `,
+      [activityIds, userIds, dates],
+    );
+  }
+
+  private addDays(isoDate: string, days: number): string {
+    const date = new Date(`${isoDate}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().split('T')[0];
+  }
+
   public async completeActivity(
     projectId: string,
     activityId: string,
@@ -255,7 +341,7 @@ export class ActivitiesService {
       user.totalXp = progress.newTotalXp;
       user.currentLevel = progress.newLevel;
       user.currentStreak = progress.newStreak;
-      user.lastCompletedDate = new Date(`${targetDate}T00:00:00Z`);
+      user.lastCompletedDate = targetDate;
       await manager.save(User, user);
 
       return {

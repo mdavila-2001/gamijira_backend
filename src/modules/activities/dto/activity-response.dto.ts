@@ -17,3 +17,16 @@ export interface TodayActivityItem {
   completedAt: Date | null;
 }
 
+
+export interface ProjectActivityItem {
+  activityId: string;
+  title: string;
+  description: string | null;
+  activityType: ActivityType;
+  recurrencePattern: { freq: string; days?: number[] } | null;
+  dueDate: string | null;
+  xpReward: number;
+  assignedTo: string | null;
+  assignedUsername: string | null;
+  createdAt: Date;
+}

@@ -4,7 +4,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { DataSource, EntityManager, Repository } from 'typeorm';
-import { describe, beforeEach, it, expect, vi } from 'vitest';
+import { afterEach, describe, beforeEach, it, expect, vi } from 'vitest';
 import { ACTIVITY_MESSAGES } from '../../../common/constants/activity-messages.constant.js';
 import { GAMIFICATION_MESSAGES } from '../../../common/constants/gamification-messages.constant.js';
 import { ActivityType } from '../../../common/enums/activity-type.enum.js';
@@ -427,7 +427,7 @@ describe('ActivitiesService', () => {
         totalXp: 90,
         currentLevel: 1,
         currentStreak: 1,
-        lastCompletedDate: new Date('2026-11-01T10:00:00Z'), // Ayer
+        lastCompletedDate: '2026-11-01', // Ayer
         isActive: true,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -483,6 +483,7 @@ describe('ActivitiesService', () => {
       }));
 
       expect(saveMock).toHaveBeenCalledWith(User, expect.objectContaining({
+        lastCompletedDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
         totalXp: 200,
         currentLevel: 2,
         currentStreak: 2,
@@ -535,6 +536,116 @@ describe('ActivitiesService', () => {
       expect(result[0].activityId).toBe('act-daily-1');
       expect(result[0].projectId).toBe(projectId);
       expect(result[0].status).toBe(LogStatus.PENDING);
+    });
+  });
+  describe('ensureLogsForRange', () => {
+    const buildActivity = (overrides: Partial<Activity>): Activity =>
+      ({
+        id: 'act-1',
+        projectId,
+        assignedTo: null,
+        isActive: true,
+        createdAt: new Date('2026-11-01T12:00:00Z'),
+        ...overrides,
+      }) as Activity;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-11-16T03:00:00Z'));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should insert one log per expected occurrence in a single idempotent statement', async () => {
+      activityRepository.find.mockResolvedValue([
+        buildActivity({ id: 'act-1', assignedTo: assignedUserId }),
+      ]);
+      recurrenceEvaluator.shouldExecuteOnDate.mockReturnValue(true);
+      dataSource.query.mockResolvedValue(undefined);
+
+      await service.ensureLogsForRange(projectId, '2026-11-10', '2026-11-12');
+
+      expect(dataSource.query).toHaveBeenCalledTimes(1);
+      const [sql, params] = dataSource.query.mock.calls[0] as [string, unknown[]];
+      expect(sql).toContain('ON CONFLICT (activity_id, execution_date) DO NOTHING');
+      expect(params).toEqual([
+        ['act-1', 'act-1', 'act-1'],
+        [assignedUserId, assignedUserId, assignedUserId],
+        ['2026-11-10', '2026-11-11', '2026-11-12'],
+      ]);
+    });
+
+    it('should not create logs before the activity creation day nor after today (UTC)', async () => {
+      activityRepository.find.mockResolvedValue([
+        buildActivity({ createdAt: new Date('2026-11-14T08:00:00Z') }),
+      ]);
+      recurrenceEvaluator.shouldExecuteOnDate.mockReturnValue(true);
+      dataSource.query.mockResolvedValue(undefined);
+
+      await service.ensureLogsForRange(projectId, '2026-11-10', '2026-11-30');
+
+      const params = (dataSource.query.mock.calls[0] as [string, unknown[]])[1];
+      expect(params[2]).toEqual(['2026-11-14', '2026-11-15', '2026-11-16']);
+    });
+
+    it('should cap the backfill to 90 days before today', async () => {
+      activityRepository.find.mockResolvedValue([
+        buildActivity({ createdAt: new Date('2025-01-01T00:00:00Z') }),
+      ]);
+      recurrenceEvaluator.shouldExecuteOnDate.mockReturnValue(true);
+      dataSource.query.mockResolvedValue(undefined);
+
+      await service.ensureLogsForRange(projectId, '0000-01-01', '2026-11-16');
+
+      const dates = (dataSource.query.mock.calls[0] as [string, unknown[]])[1][2] as string[];
+      expect(dates[0]).toBe('2026-08-18');
+      expect(dates.at(-1)).toBe('2026-11-16');
+      expect(dates).toHaveLength(91);
+    });
+
+    it('should not query when no occurrence is expected', async () => {
+      activityRepository.find.mockResolvedValue([buildActivity({})]);
+      recurrenceEvaluator.shouldExecuteOnDate.mockReturnValue(false);
+
+      await service.ensureLogsForRange(projectId, '2026-11-10', '2026-11-12');
+
+      expect(dataSource.query).not.toHaveBeenCalled();
+    });
+
+    it('should do nothing when the whole range is in the future', async () => {
+      await service.ensureLogsForRange(projectId, '2026-11-20', '2026-11-25');
+
+      expect(activityRepository.find).not.toHaveBeenCalled();
+      expect(dataSource.query).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('listProjectActivities', () => {
+    it('should return the project activities with numeric xpReward', async () => {
+      dataSource.query.mockResolvedValue([
+        {
+          activityId: 'act-1',
+          title: 'Semanal',
+          description: null,
+          activityType: ActivityType.RECURRING,
+          recurrencePattern: { freq: 'WEEKLY', days: [1, 3] },
+          dueDate: null,
+          xpReward: '75',
+          assignedTo: null,
+          assignedUsername: null,
+          createdAt: new Date('2026-11-01T00:00:00Z'),
+        },
+      ]);
+
+      const result = await service.listProjectActivities(projectId);
+
+      expect(dataSource.query).toHaveBeenCalledWith(expect.stringContaining('a.project_id = $1'), [
+        projectId,
+      ]);
+      expect(result[0].xpReward).toBe(75);
+      expect(result[0].recurrencePattern).toEqual({ freq: 'WEEKLY', days: [1, 3] });
     });
   });
 });

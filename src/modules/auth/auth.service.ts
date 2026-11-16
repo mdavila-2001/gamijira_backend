@@ -53,7 +53,14 @@ export class AuthService {
         id: user.id,
         email: user.email,
         username: user.username,
+        firstName: user.firstName,
+        middleName: user.middleName,
+        paternalSurname: user.paternalSurname,
+        maternalSurname: user.maternalSurname,
         systemRole: user.systemRole,
+        totalXp: user.totalXp,
+        currentLevel: user.currentLevel,
+        currentStreak: user.currentStreak,
       },
     };
   }

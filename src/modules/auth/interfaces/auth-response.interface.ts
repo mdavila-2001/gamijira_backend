@@ -4,7 +4,14 @@ export interface AuthUserResponse {
   id: string;
   email: string;
   username: string;
+  firstName: string;
+  middleName: string | null;
+  paternalSurname: string;
+  maternalSurname: string | null;
   systemRole: SystemRole;
+  totalXp: number;
+  currentLevel: number;
+  currentStreak: number;
 }
 
 export interface AuthResponse {

@@ -30,9 +30,14 @@ export interface AuthenticatedUserDbRecord {
   id: string;
   email: string;
   username: string;
+  first_name: string;
+  middle_name: string | null;
+  paternal_surname: string;
+  maternal_surname: string | null;
   system_role: SystemRole;
   total_xp: number;
   current_level: number;
+  current_streak: number;
   is_active: boolean;
 }
 
@@ -76,7 +81,8 @@ export class UsersRepository {
     password: string,
   ): Promise<AuthenticatedUserDbRecord | null> {
     const query = `
-      SELECT id, email, username, system_role, total_xp, current_level, is_active
+      SELECT id, email, username, first_name, middle_name, paternal_surname, maternal_surname,
+             system_role, total_xp, current_level, current_streak, is_active
       FROM users
       WHERE email = $1
         AND password_hash = crypt($2, password_hash)
@@ -89,7 +95,8 @@ export class UsersRepository {
 
   async findById(id: string): Promise<AuthenticatedUserDbRecord | null> {
     const query = `
-      SELECT id, email, username, system_role, total_xp, current_level, is_active
+      SELECT id, email, username, first_name, middle_name, paternal_surname, maternal_surname,
+             system_role, total_xp, current_level, current_streak, is_active
       FROM users
       WHERE id = $1 AND is_active = TRUE;
     `;

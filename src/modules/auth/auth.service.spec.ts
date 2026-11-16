@@ -122,9 +122,14 @@ describe('AuthService', () => {
         id: '123e4567-e89b-12d3-a456-426614174000',
         email: 'user@test.com',
         username: 'user_dev',
+        firstName: 'Ana',
+        middleName: null,
+        paternalSurname: 'Lopez',
+        maternalSurname: null,
         systemRole: SystemRole.USER,
         totalXp: 100,
         currentLevel: 2,
+        currentStreak: 4,
         isActive: true,
       };
 
@@ -148,7 +153,14 @@ describe('AuthService', () => {
           id: '123e4567-e89b-12d3-a456-426614174000',
           email: 'user@test.com',
           username: 'user_dev',
+          firstName: 'Ana',
+          middleName: null,
+          paternalSurname: 'Lopez',
+          maternalSurname: null,
           systemRole: SystemRole.USER,
+          totalXp: 100,
+          currentLevel: 2,
+          currentStreak: 4,
         },
       });
       expect(result.user).not.toHaveProperty('password_hash');
@@ -161,9 +173,14 @@ describe('AuthService', () => {
         id: '123e4567-e89b-12d3-a456-426614174000',
         email: 'user@test.com',
         username: 'user_dev',
+        firstName: 'Ana',
+        middleName: null,
+        paternalSurname: 'Lopez',
+        maternalSurname: null,
         systemRole: SystemRole.USER,
         totalXp: 0,
         currentLevel: 1,
+        currentStreak: 0,
         isActive: true,
       };
 
@@ -184,7 +201,14 @@ describe('AuthService', () => {
           id: authenticatedUser.id,
           email: authenticatedUser.email,
           username: authenticatedUser.username,
+          firstName: authenticatedUser.firstName,
+          middleName: authenticatedUser.middleName,
+          paternalSurname: authenticatedUser.paternalSurname,
+          maternalSurname: authenticatedUser.maternalSurname,
           systemRole: authenticatedUser.systemRole,
+          totalXp: authenticatedUser.totalXp,
+          currentLevel: authenticatedUser.currentLevel,
+          currentStreak: authenticatedUser.currentStreak,
         },
       });
     });

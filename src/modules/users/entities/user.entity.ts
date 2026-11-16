@@ -51,7 +51,7 @@ export class User {
   currentStreak: number;
 
   @Column({ name: 'last_completed_date', type: 'date', nullable: true })
-  lastCompletedDate: Date | null;
+  lastCompletedDate: string | null;
 
   @Column({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean;

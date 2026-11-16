@@ -57,13 +57,13 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
     });
     await dataSource.initialize();
 
-    reports = new ReportsService(dataSource);
     activities = new ActivitiesService(
       dataSource.getRepository(Activity),
       dataSource,
       new RecurrenceEvaluatorService(),
       new GamificationCalculatorService(),
     );
+    reports = new ReportsService(dataSource, activities);
 
     ana = await createUser('ana');
     beto = await createUser('beto');
@@ -201,5 +201,90 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
 
     expect(items.length).toBeGreaterThan(0);
     expect(items.every((i) => i.executionDate === DAY_1)).toBe(true);
+  });
+  const utcDay = (offsetDays: number): string => {
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() + offsetDays);
+    return d.toISOString().split('T')[0];
+  };
+
+  it('genera los logs de días que nadie abrió y los cuenta como programados', async () => {
+    const project = await dataSource
+      .getRepository(Project)
+      .save({ name: 'Sin abrir', description: null, ownerId: ana.id });
+    await dataSource
+      .getRepository(ProjectMember)
+      .save({ projectId: project.id, userId: ana.id, role: ProjectRole.OWNER });
+    const daily = await dataSource.getRepository(Activity).save({
+      projectId: project.id,
+      assignedTo: null,
+      title: 'Diaria vieja',
+      activityType: ActivityType.RECURRING,
+      recurrencePattern: { freq: RecurrenceFrequency.DAILY },
+    });
+    await dataSource.query(`UPDATE activities SET created_at = $1 WHERE id = $2`, [
+      `${utcDay(-3)}T12:00:00Z`,
+      daily.id,
+    ]);
+
+    const trends = await reports.getProjectTrends(project.id, {
+      from: utcDay(-3),
+      to: utcDay(0),
+    });
+
+    expect(trends.series.map((p) => p.totalScheduledCount)).toEqual([1, 1, 1, 1]);
+    expect(trends.series.every((p) => p.completedCount === 0)).toBe(true);
+
+    // idempotente: una segunda consulta no duplica logs
+    await reports.getProjectTrends(project.id, { from: utcDay(-3), to: utcDay(0) });
+    const rows = (await dataSource.query(
+      `SELECT count(*)::int AS n FROM activity_logs WHERE activity_id = $1`,
+      [daily.id],
+    )) as { n: number }[];
+    expect(rows[0].n).toBe(4);
+  });
+
+  it('suma racha al completar en días consecutivos y guarda la fecha UTC como texto', async () => {
+    const dani = await createUser('dani');
+    const project = await dataSource
+      .getRepository(Project)
+      .save({ name: 'Rachas', description: null, ownerId: dani.id });
+    await dataSource
+      .getRepository(ProjectMember)
+      .save({ projectId: project.id, userId: dani.id, role: ProjectRole.OWNER });
+
+    const yesterday = utcDay(-1);
+    const today = utcDay(0);
+    const activityRepo = dataSource.getRepository(Activity);
+    const first = await activityRepo.save({
+      projectId: project.id,
+      assignedTo: dani.id,
+      title: 'Ayer',
+      activityType: ActivityType.ONCE,
+      dueDate: yesterday,
+    });
+    const second = await activityRepo.save({
+      projectId: project.id,
+      assignedTo: dani.id,
+      title: 'Hoy',
+      activityType: ActivityType.ONCE,
+      dueDate: today,
+    });
+
+    const r1 = await activities.completeActivity(project.id, first.id, dani.id, {
+      executionDate: yesterday,
+    });
+    const r2 = await activities.completeActivity(project.id, second.id, dani.id, {
+      executionDate: today,
+    });
+
+    expect(r1.currentStreak).toBe(1);
+    expect(r2.currentStreak).toBe(2);
+
+    const stored = (await dataSource.query(
+      `SELECT last_completed_date::text AS d FROM users WHERE id = $1`,
+      [dani.id],
+    )) as { d: string }[];
+    expect(stored[0].d).toBe(today);
   });
 });

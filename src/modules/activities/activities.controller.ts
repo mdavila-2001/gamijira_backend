@@ -16,7 +16,7 @@ import { ProjectRole } from '../../common/enums/project-role.enum.js';
 import { SystemRole } from '../../common/enums/system-role.enum.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { ProjectRoleGuard } from '../../common/guards/project-role.guard.js';
-import { TodayActivityItem } from './dto/activity-response.dto.js';
+import { ProjectActivityItem, TodayActivityItem } from './dto/activity-response.dto.js';
 import { CompleteActivityDto } from './dto/complete-activity.dto.js';
 import { CompletionResponseDto } from './dto/completion-response.dto.js';
 import { CreateActivityDto } from './dto/create-activity.dto.js';
@@ -38,6 +38,15 @@ export class ActivitiesController {
     @Body() dto: CreateActivityDto,
   ): Promise<Activity> {
     return this.activitiesService.createActivity(projectId, dto, systemRole);
+  }
+
+  @Get()
+  @ProjectRoles(ProjectRole.OWNER, ProjectRole.MEMBER, ProjectRole.VIEWER)
+  @HttpCode(HttpStatus.OK)
+  async listAll(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+  ): Promise<ProjectActivityItem[]> {
+    return this.activitiesService.listProjectActivities(projectId);
   }
 
   @Get('today')

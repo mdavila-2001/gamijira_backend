@@ -16,6 +16,7 @@ describe('UsersService', () => {
     createUserWithPgcrypto: ReturnType<typeof vi.fn>;
     validateUserCredentials: ReturnType<typeof vi.fn>;
     findById: ReturnType<typeof vi.fn>;
+    searchUsers: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(async () => {
@@ -23,6 +24,7 @@ describe('UsersService', () => {
       createUserWithPgcrypto: vi.fn(),
       validateUserCredentials: vi.fn(),
       findById: vi.fn(),
+      searchUsers: vi.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -135,9 +137,14 @@ describe('UsersService', () => {
         id: 'user-uuid-1',
         email: 'user@test.com',
         username: 'user_dev',
+        first_name: 'Ana',
+        middle_name: null,
+        paternal_surname: 'Lopez',
+        maternal_surname: null,
         system_role: SystemRole.USER,
         total_xp: 50,
         current_level: 2,
+        current_streak: 3,
         is_active: true,
       };
 
@@ -153,9 +160,14 @@ describe('UsersService', () => {
         id: 'user-uuid-1',
         email: 'user@test.com',
         username: 'user_dev',
+        firstName: 'Ana',
+        middleName: null,
+        paternalSurname: 'Lopez',
+        maternalSurname: null,
         systemRole: SystemRole.USER,
         totalXp: 50,
         currentLevel: 2,
+        currentStreak: 3,
         isActive: true,
       });
     });
@@ -166,6 +178,32 @@ describe('UsersService', () => {
       const result = await usersService.validateCredentials('user@test.com', 'WrongPassword!');
 
       expect(result).toBeNull();
+    });
+  });
+  describe('searchUsers', () => {
+    it('should return an empty list without querying when the term is shorter than 2 characters', async () => {
+      expect(await usersService.searchUsers(undefined)).toEqual([]);
+      expect(await usersService.searchUsers('  a ')).toEqual([]);
+      expect(usersRepository.searchUsers).not.toHaveBeenCalled();
+    });
+
+    it('should map repository rows when the term is long enough', async () => {
+      usersRepository.searchUsers.mockResolvedValue([
+        {
+          id: 'u-1',
+          email: 'ana@test.com',
+          username: 'ana',
+          first_name: 'Ana',
+          paternal_surname: 'Lopez',
+        },
+      ]);
+
+      const result = await usersService.searchUsers('an');
+
+      expect(usersRepository.searchUsers).toHaveBeenCalledWith('an');
+      expect(result).toEqual([
+        { id: 'u-1', email: 'ana@test.com', username: 'ana', firstName: 'Ana', paternalSurname: 'Lopez' },
+      ]);
     });
   });
 });

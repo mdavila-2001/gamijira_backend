@@ -75,9 +75,14 @@ describe('UsersRepository', () => {
         id: 'user-uuid',
         email: 'danny@test.com',
         username: 'dannydav',
+        first_name: 'Ana',
+        middle_name: null,
+        paternal_surname: 'Lopez',
+        maternal_surname: null,
         system_role: SystemRole.USER,
         total_xp: 0,
         current_level: 1,
+        current_streak: 0,
         is_active: true,
       };
 

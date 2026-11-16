@@ -8,6 +8,8 @@ import {
   UsersRepository,
 } from './users.repository.js';
 
+export const MIN_SEARCH_LENGTH = 2;
+
 export interface UserSummaryResponse {
   id: string;
   email: string;
@@ -34,9 +36,14 @@ export interface AuthenticatedUserResponse {
   id: string;
   email: string;
   username: string;
+  firstName: string;
+  middleName: string | null;
+  paternalSurname: string;
+  maternalSurname: string | null;
   systemRole: SystemRole;
   totalXp: number;
   currentLevel: number;
+  currentStreak: number;
   isActive: boolean;
 }
 
@@ -88,6 +95,9 @@ export class UsersService {
   }
 
   async searchUsers(search?: string): Promise<UserSummaryResponse[]> {
+    if ((search?.trim().length ?? 0) < MIN_SEARCH_LENGTH) {
+      return [];
+    }
     const records: UserSearchDbRecord[] =
       await this.usersRepository.searchUsers(search);
     return records.map((r) => ({
@@ -122,9 +132,14 @@ export class UsersService {
       id: record.id,
       email: record.email,
       username: record.username,
+      firstName: record.first_name,
+      middleName: record.middle_name ?? null,
+      paternalSurname: record.paternal_surname,
+      maternalSurname: record.maternal_surname ?? null,
       systemRole: record.system_role,
       totalXp: Number(record.total_xp),
       currentLevel: Number(record.current_level),
+      currentStreak: Number(record.current_streak ?? 0),
       isActive: Boolean(record.is_active),
     };
   }

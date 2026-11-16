@@ -8,12 +8,17 @@ import {
   RawProjectSummaryRow,
   RawTrendRow,
 } from './interfaces/raw-report-rows.interface.js';
+import { ActivitiesService } from '../activities/services/activities.service.js';
 import { ReportsService } from './reports.service.js';
 
 describe('ReportsService', () => {
   let service: ReportsService;
   let dataSource: {
     query: ReturnType<typeof vi.fn>;
+  };
+  let activitiesService: {
+    ensureLogsForRange: ReturnType<typeof vi.fn>;
+    getTodayIsoString: ReturnType<typeof vi.fn>;
   };
 
   const projectId = '123e4567-e89b-12d3-a456-426614174000';
@@ -22,7 +27,14 @@ describe('ReportsService', () => {
     dataSource = {
       query: vi.fn(),
     };
-    service = new ReportsService(dataSource as unknown as DataSource);
+    activitiesService = {
+      ensureLogsForRange: vi.fn().mockResolvedValue(undefined),
+      getTodayIsoString: vi.fn().mockReturnValue('2026-11-16'),
+    };
+    service = new ReportsService(
+      dataSource as unknown as DataSource,
+      activitiesService as unknown as ActivitiesService,
+    );
   });
 
   describe('getProjectSummary', () => {
@@ -53,6 +65,27 @@ describe('ReportsService', () => {
         totalXpGenerated: 550,
         activeMembersCount: 4,
       });
+    });
+
+    it('should generate missing daily logs for the whole project history before querying', async () => {
+      dataSource.query.mockResolvedValue([
+        {
+          totalActivities: 1,
+          completedTasks: 0,
+          pendingTasks: 0,
+          inProgressTasks: 0,
+          totalXpGenerated: 0,
+          activeMembersCount: 1,
+        },
+      ]);
+
+      await service.getProjectSummary(projectId);
+
+      expect(activitiesService.ensureLogsForRange).toHaveBeenCalledWith(
+        projectId,
+        '0000-01-01',
+        '2026-11-16',
+      );
     });
 
     it('should return completionPercentage 0 when no scheduled tasks exist', async () => {

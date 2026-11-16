@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { ActivitiesService } from '../activities/services/activities.service.js';
 import { REPORT_MESSAGES } from '../../common/constants/report-messages.constant.js';
 import { DateRangeQueryDto } from './dto/date-range-query.dto.js';
 import { MemberContributionDto } from './dto/member-contribution-response.dto.js';
@@ -13,12 +14,22 @@ import {
 
 @Injectable()
 export class ReportsService {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly activitiesService: ActivitiesService,
+  ) {}
+
+  /** Rellena los logs de días que nadie abrió, para que cuenten como programados. */
+  private async syncLogs(projectId: string, from?: string, to?: string): Promise<void> {
+    const today = this.activitiesService.getTodayIsoString();
+    await this.activitiesService.ensureLogsForRange(projectId, from ?? '0000-01-01', to ?? today);
+  }
 
   /**
    * Resumen general cuantitativo del proyecto (KPIs y Gráfica de Dona).
    */
   public async getProjectSummary(projectId: string): Promise<ProjectSummaryResponseDto> {
+    await this.syncLogs(projectId);
     const rawResult = (await this.dataSource.query(
       `
       SELECT 
@@ -73,6 +84,7 @@ export class ReportsService {
     query: DateRangeQueryDto,
   ): Promise<ProjectTrendsResponseDto> {
     this.validateDateRange(query.from, query.to);
+    await this.syncLogs(projectId, query.from, query.to);
 
     const rawSeries = (await this.dataSource.query(
       `
@@ -113,6 +125,7 @@ export class ReportsService {
    * Desglose de aporte y cumplimiento por cada colaborador del proyecto (Gráfica de Barras).
    */
   public async getMemberContributions(projectId: string): Promise<MemberContributionDto[]> {
+    await this.syncLogs(projectId);
     const rawRows = (await this.dataSource.query(
       `
       SELECT 
