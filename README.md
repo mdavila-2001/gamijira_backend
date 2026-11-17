@@ -48,7 +48,7 @@ JWT_EXPIRES_IN=1d
 
 - `yarn start:dev` — Levanta el servidor con recarga en caliente.
 - `yarn build` — Compila el proyecto en `dist/`.
-- `yarn test` — Ejecuta todas las pruebas unitarias con Vitest.
+- `yarn test` — Ejecuta todas las pruebas unitarias con Vitest (132 tests en 23 archivos).
 - `yarn lint` — Ejecuta el análisis estático con `oxlint --type-aware`.
 - `yarn test:e2e` — Pruebas de integración contra Postgres real (ver más abajo).
 - `node scripts/promote-admin.mjs correo@ejemplo.com` — Promueve a `SUPER_ADMIN` a un usuario ya registrado.
@@ -59,6 +59,9 @@ JWT_EXPIRES_IN=1d
 
 ## Reglas de negocio importantes
 
+- **Estados de una ocurrencia y tablero kanban:** cada ocurrencia diaria de una actividad (`activity_logs`) pasa por `PENDING`, `IN_PROGRESS` y `IN_REVIEW` y termina en `COMPLETED`. `PATCH .../status` solo mueve entre los tres primeros (lo pueden usar `OWNER` y `MEMBER`; si la actividad está asignada a otra persona, solo el `OWNER`). `COMPLETED` se alcanza únicamente con `POST .../complete`, que es lo que otorga XP, racha y nivel; una ocurrencia completada queda bloqueada y moverla responde `409`.
+- **Reportes y `IN_REVIEW`:** las tareas en revisión cuentan como trabajo en curso dentro de "en progreso" (resumen y avance por actividad), de modo que completadas + pendientes + en progreso siempre suman lo programado y el porcentaje de cumplimiento no las ignora.
+- **Estadísticas de plataforma:** `GET /admin/stats` (solo `SUPER_ADMIN`) devuelve totales de usuarios, proyectos y actividades, completadas en total y en los últimos 7 días, XP otorgado, nivel promedio, racha máxima y los rankings de usuarios y proyectos más activos.
 - **Administración de la gamificación:** un `SUPER_ADMIN` puede ajustar el XP de cualquier usuario (queda registrado en `xp_adjustments` con quién, cuánto y por qué; el XP nunca baja de 0), dar o quitar el rol de administrador a otros usuarios (no el propio), editar el XP base de actividades y configurar las reglas: bono de racha por día, días de racha con bono máximo y factor de la curva de niveles. Las reglas viven en la tabla `gamification_settings` (una sola fila, creada con los valores originales: 0.05, 10 y 0.1). Si cambia el factor de nivel, el nivel de todos los usuarios se recalcula con su XP actual. Cambiar el XP de una actividad no modifica lo ya ganado.
 - **XP de una actividad:** solo un `SUPER_ADMIN` puede enviar `xpReward` al crear una actividad (para el resto responde `403`). Si se omite, la actividad vale 50 XP. El registro siempre crea usuarios `USER`; el primer administrador se crea con `scripts/promote-admin.mjs`. El rol viaja en el token: tras promover a alguien debe volver a iniciar sesión.
 - **Fechas en UTC:** "hoy", las ocurrencias de actividades recurrentes, las rachas y los reportes usan la fecha UTC (`YYYY-MM-DD`). Desde las 20:00 en Bolivia (UTC-4) ya es el día siguiente en UTC.
@@ -81,9 +84,9 @@ JWT_EXPIRES_IN=1d
 - **Auth:** `POST /auth/register`, `POST /auth/login`
 - **Users:** `GET /users?search=`
 - **Projects:** `GET /projects`, `POST /projects`, `GET /projects/:id`, `PATCH /projects/:id`, `POST /projects/:id/members`, `DELETE /projects/:id/members/:userId`
-- **Activities:** `GET /activities/my-daily`, `GET /projects/:projectId/activities` (todas, con su programación), `GET /projects/:projectId/activities/today`, `POST /projects/:projectId/activities`, `POST /projects/:projectId/activities/:activityId/complete`
+- **Activities:** `PATCH /projects/:projectId/activities/:activityId/status` (mover una tarjeta del tablero: `{ status: PENDING | IN_PROGRESS | IN_REVIEW, executionDate? }`), `GET /activities/my-daily`, `GET /projects/:projectId/activities` (todas, con su programación), `GET /projects/:projectId/activities/today`, `POST /projects/:projectId/activities`, `POST /projects/:projectId/activities/:activityId/complete`
 - **Admin** (exige rol `SUPER_ADMIN` vigente en la base, no solo en el token):
   `GET /admin/users?search=`, `POST /admin/users/:id/xp` (`{ delta, reason }`), `PATCH /admin/users/:id/role`,
   `GET /admin/activities?search=`, `PATCH /admin/activities/:id` (`{ xpReward }`),
-  `GET /admin/gamification`, `PUT /admin/gamification`
+  `GET /admin/gamification`, `PUT /admin/gamification`, `GET /admin/stats` (estadísticas globales de la plataforma)
 - **Reports:** `GET /projects/:projectId/reports/summary`, `GET /projects/:projectId/reports/trends?from=&to=`, `GET /projects/:projectId/reports/members`, `GET /projects/:projectId/reports/activities` (avance por actividad)
