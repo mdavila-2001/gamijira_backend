@@ -1,6 +1,8 @@
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { ActivityLog } from '../modules/activities/entities/activity-log.entity.js';
 import { Activity } from '../modules/activities/entities/activity.entity.js';
+import { GamificationSettingsRecord } from '../modules/gamification/entities/gamification-settings.entity.js';
+import { XpAdjustment } from '../modules/gamification/entities/xp-adjustment.entity.js';
 import { ProjectMember } from '../modules/projects/entities/project-member.entity.js';
 import { Project } from '../modules/projects/entities/project.entity.js';
 import { User } from '../modules/users/entities/user.entity.js';
@@ -15,7 +17,15 @@ export const getTypeOrmConfig = (): TypeOrmModuleOptions => {
 
   const baseConfig = {
     type: 'postgres' as const,
-    entities: [User, Project, ProjectMember, Activity, ActivityLog],
+    entities: [
+      User,
+      Project,
+      ProjectMember,
+      Activity,
+      ActivityLog,
+      GamificationSettingsRecord,
+      XpAdjustment,
+    ],
     synchronize: process.env.NODE_ENV !== 'production',
     logging: process.env.NODE_ENV === 'development',
     ssl: sslOption,

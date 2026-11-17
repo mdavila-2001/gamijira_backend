@@ -93,5 +93,27 @@ describe('GamificationCalculatorService', () => {
       expect(result.levelUp).toBe(true);
     });
   });
+  describe('configurable rules', () => {
+    const rules = { streakBonusPerDay: 0.1, maxStreakDays: 3, levelFactor: 0.2 };
+
+    it('applies the configured streak bonus and caps it at maxStreakDays', () => {
+      expect(calculator.calculateMultiplier(2, rules)).toBe(1.2);
+      expect(calculator.calculateMultiplier(30, rules)).toBe(1.3);
+    });
+
+    it('uses the configured level factor', () => {
+      // floor(0.2 * sqrt(100)) + 1 = 3, mientras que con el factor original sería 2
+      expect(calculator.calculateLevel(100, rules)).toBe(3);
+      expect(calculator.calculateLevel(100)).toBe(2);
+    });
+
+    it('calculateGamificationProgress honors the settings', () => {
+      const result = calculator.calculateGamificationProgress(null, '2026-11-16', 0, 100, 0, 1, rules);
+
+      expect(result.streakMultiplier).toBe(1.1);
+      expect(result.earnedXp).toBe(110);
+      expect(result.newLevel).toBe(Math.floor(0.2 * Math.sqrt(110)) + 1);
+    });
+  });
 });
 

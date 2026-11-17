@@ -12,7 +12,9 @@ import { LogStatus } from '../../../common/enums/log-status.enum.js';
 import { ProjectRole } from '../../../common/enums/project-role.enum.js';
 import { RecurrenceFrequency } from '../../../common/enums/recurrence-frequency.enum.js';
 import { SystemRole } from '../../../common/enums/system-role.enum.js';
+import { DEFAULT_GAMIFICATION_SETTINGS } from '../../gamification/interfaces/gamification-settings.interface.js';
 import { GamificationCalculatorService } from '../../gamification/services/gamification-calculator.service.js';
+import { GamificationSettingsService } from '../../gamification/services/gamification-settings.service.js';
 import { ProjectMember } from '../../projects/entities/project-member.entity.js';
 import { User } from '../../users/entities/user.entity.js';
 import { CompleteActivityDto } from '../dto/complete-activity.dto.js';
@@ -37,6 +39,7 @@ describe('ActivitiesService', () => {
     shouldExecuteOnDate: ReturnType<typeof vi.fn>;
   };
   let gamificationCalculator: GamificationCalculatorService;
+  let gamificationSettings: { get: ReturnType<typeof vi.fn> };
 
   const projectId = '123e4567-e89b-12d3-a456-426614174000';
   const assignedUserId = '987fcdeb-51a2-43f7-9876-543210987654';
@@ -55,12 +58,14 @@ describe('ActivitiesService', () => {
       shouldExecuteOnDate: vi.fn(),
     };
     gamificationCalculator = new GamificationCalculatorService();
+    gamificationSettings = { get: vi.fn().mockResolvedValue(DEFAULT_GAMIFICATION_SETTINGS) };
 
     service = new ActivitiesService(
       activityRepository as unknown as Repository<Activity>,
       dataSource as unknown as DataSource,
       recurrenceEvaluator as unknown as RecurrenceEvaluatorService,
       gamificationCalculator,
+      gamificationSettings as unknown as GamificationSettingsService,
     );
   });
 

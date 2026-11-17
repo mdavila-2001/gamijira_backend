@@ -9,6 +9,9 @@ import { Activity } from '../src/modules/activities/entities/activity.entity.js'
 import { ActivitiesService } from '../src/modules/activities/services/activities.service.js';
 import { RecurrenceEvaluatorService } from '../src/modules/activities/services/recurrence-evaluator.service.js';
 import { GamificationCalculatorService } from '../src/modules/gamification/services/gamification-calculator.service.js';
+import { GamificationSettingsRecord } from '../src/modules/gamification/entities/gamification-settings.entity.js';
+import { XpAdjustment } from '../src/modules/gamification/entities/xp-adjustment.entity.js';
+import { GamificationSettingsService } from '../src/modules/gamification/services/gamification-settings.service.js';
 import { ProjectMember } from '../src/modules/projects/entities/project-member.entity.js';
 import { Project } from '../src/modules/projects/entities/project.entity.js';
 import { ReportsService } from '../src/modules/reports/reports.service.js';
@@ -51,7 +54,15 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
     dataSource = new DataSource({
       type: 'postgres',
       url: testDatabaseUrl,
-      entities: [User, Project, ProjectMember, Activity, ActivityLog],
+      entities: [
+        User,
+        Project,
+        ProjectMember,
+        Activity,
+        ActivityLog,
+        GamificationSettingsRecord,
+        XpAdjustment,
+      ],
       synchronize: true,
       dropSchema: true,
     });
@@ -62,6 +73,7 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       dataSource,
       new RecurrenceEvaluatorService(),
       new GamificationCalculatorService(),
+      new GamificationSettingsService(dataSource),
     );
     reports = new ReportsService(dataSource, activities);
 

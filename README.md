@@ -59,6 +59,7 @@ JWT_EXPIRES_IN=1d
 
 ## Reglas de negocio importantes
 
+- **Administración de la gamificación:** un `SUPER_ADMIN` puede ajustar el XP de cualquier usuario (queda registrado en `xp_adjustments` con quién, cuánto y por qué; el XP nunca baja de 0), dar o quitar el rol de administrador a otros usuarios (no el propio), editar el XP base de actividades y configurar las reglas: bono de racha por día, días de racha con bono máximo y factor de la curva de niveles. Las reglas viven en la tabla `gamification_settings` (una sola fila, creada con los valores originales: 0.05, 10 y 0.1). Si cambia el factor de nivel, el nivel de todos los usuarios se recalcula con su XP actual. Cambiar el XP de una actividad no modifica lo ya ganado.
 - **XP de una actividad:** solo un `SUPER_ADMIN` puede enviar `xpReward` al crear una actividad (para el resto responde `403`). Si se omite, la actividad vale 50 XP. El registro siempre crea usuarios `USER`; el primer administrador se crea con `scripts/promote-admin.mjs`. El rol viaja en el token: tras promover a alguien debe volver a iniciar sesión.
 - **Fechas en UTC:** "hoy", las ocurrencias de actividades recurrentes, las rachas y los reportes usan la fecha UTC (`YYYY-MM-DD`). Desde las 20:00 en Bolivia (UTC-4) ya es el día siguiente en UTC.
 - **Logs diarios:** las ocurrencias se generan de forma perezosa al consultar `today` y `my-daily`; además, los reportes rellenan los días que nadie abrió (hasta 90 días atrás y nunca antes de la creación de la actividad), de modo que cuentan como programados/pendientes.
@@ -81,4 +82,8 @@ JWT_EXPIRES_IN=1d
 - **Users:** `GET /users?search=`
 - **Projects:** `GET /projects`, `POST /projects`, `GET /projects/:id`, `PATCH /projects/:id`, `POST /projects/:id/members`, `DELETE /projects/:id/members/:userId`
 - **Activities:** `GET /activities/my-daily`, `GET /projects/:projectId/activities` (todas, con su programación), `GET /projects/:projectId/activities/today`, `POST /projects/:projectId/activities`, `POST /projects/:projectId/activities/:activityId/complete`
+- **Admin** (exige rol `SUPER_ADMIN` vigente en la base, no solo en el token):
+  `GET /admin/users?search=`, `POST /admin/users/:id/xp` (`{ delta, reason }`), `PATCH /admin/users/:id/role`,
+  `GET /admin/activities?search=`, `PATCH /admin/activities/:id` (`{ xpReward }`),
+  `GET /admin/gamification`, `PUT /admin/gamification`
 - **Reports:** `GET /projects/:projectId/reports/summary`, `GET /projects/:projectId/reports/trends?from=&to=`, `GET /projects/:projectId/reports/members`

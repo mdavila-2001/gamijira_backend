@@ -14,6 +14,7 @@ import { LogStatus } from '../../../common/enums/log-status.enum.js';
 import { ProjectRole } from '../../../common/enums/project-role.enum.js';
 import { SystemRole } from '../../../common/enums/system-role.enum.js';
 import { GamificationCalculatorService } from '../../gamification/services/gamification-calculator.service.js';
+import { GamificationSettingsService } from '../../gamification/services/gamification-settings.service.js';
 import { ProjectMember } from '../../projects/entities/project-member.entity.js';
 import { User } from '../../users/entities/user.entity.js';
 import { ProjectActivityItem, TodayActivityItem } from '../dto/activity-response.dto.js';
@@ -51,6 +52,7 @@ export class ActivitiesService {
     private readonly dataSource: DataSource,
     private readonly recurrenceEvaluator: RecurrenceEvaluatorService,
     private readonly gamificationCalculator: GamificationCalculatorService,
+    private readonly gamificationSettings: GamificationSettingsService,
   ) {}
 
   async createActivity(
@@ -296,6 +298,7 @@ export class ActivitiesService {
     dto: CompleteActivityDto,
   ): Promise<CompletionResponseDto> {
     const targetDate = dto.executionDate || this.getTodayIsoString();
+    const settings = await this.gamificationSettings.get();
 
     return this.dataSource.transaction(async (manager: EntityManager) => {
       const activity = await manager.findOne(Activity, {
@@ -330,6 +333,7 @@ export class ActivitiesService {
         activity.xpReward,
         user.totalXp,
         user.currentLevel,
+        settings,
       );
 
       log.status = LogStatus.COMPLETED;

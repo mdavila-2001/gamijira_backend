@@ -5,6 +5,7 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { getTypeOrmConfig } from './config/typeorm.config.js';
+import { AdminModule } from './modules/admin/admin.module.js';
 import { ActivitiesModule } from './modules/activities/activities.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { GamificationModule } from './modules/gamification/gamification.module.js';
@@ -23,6 +24,7 @@ import { UsersModule } from './modules/users/users.module.js';
     ActivitiesModule,
     GamificationModule,
     ReportsModule,
+    AdminModule,
   ],
   controllers: [AppController],
   providers: [
