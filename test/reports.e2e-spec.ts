@@ -140,6 +140,28 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
     });
   });
 
+  it('el avance por actividad cuenta ocurrencias programadas y completadas de cada una', async () => {
+    const progress = await reports.getActivityProgress(projectId);
+    const byTitle = new Map(progress.map((a) => [a.title, a]));
+
+    expect(progress).toHaveLength(2);
+    expect(byTitle.get('Asignada a Ana')).toMatchObject({
+      assignedToUsername: 'ana',
+      scheduledCount: 1,
+      completedCount: 1,
+      pendingCount: 0,
+      completionPercentage: 100,
+      totalXpEarned: 100,
+    });
+
+    const daily = byTitle.get('Diaria sin asignar');
+    expect(daily?.assignedToUsername).toBeNull();
+    expect(daily?.completedCount).toBe(1);
+    expect(daily?.scheduledCount).toBeGreaterThanOrEqual(2);
+    expect(daily?.completedCount).toBeLessThan(daily?.scheduledCount ?? 0);
+    expect(daily?.totalXpEarned).toBe(50);
+  });
+
   it('las tendencias devuelven una serie continua con los conteos por día', async () => {
     const trends = await reports.getProjectTrends(projectId, {
       from: '2026-11-08',
