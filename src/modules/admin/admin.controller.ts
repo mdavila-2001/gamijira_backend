@@ -16,7 +16,7 @@ import { GetUser } from '../../common/decorators/get-user.decorator.js';
 import { SuperAdminGuard } from '../../common/guards/super-admin.guard.js';
 import { GamificationSettings } from '../gamification/interfaces/gamification-settings.interface.js';
 import { GamificationSettingsService } from '../gamification/services/gamification-settings.service.js';
-import { AdminActivityItem, AdminUserItem } from './admin.types.js';
+import { AdminActivityItem, AdminStats, AdminUserItem } from './admin.types.js';
 import {
   AdjustXpDto,
   AdminSearchQueryDto,
@@ -25,6 +25,7 @@ import {
   UpdateSystemRoleDto,
 } from './dto/admin.dto.js';
 import { AdminActivitiesService } from './services/admin-activities.service.js';
+import { AdminStatsService } from './services/admin-stats.service.js';
 import { AdminUsersService } from './services/admin-users.service.js';
 
 /** Rutas de administración de la gamificación. Todas exigen rol SUPER_ADMIN vigente. */
@@ -35,7 +36,13 @@ export class AdminController {
     private readonly users: AdminUsersService,
     private readonly activities: AdminActivitiesService,
     private readonly settings: GamificationSettingsService,
+    private readonly stats: AdminStatsService,
   ) {}
+
+  @Get('stats')
+  async getStats(): Promise<AdminStats> {
+    return this.stats.getStats();
+  }
 
   @Get('users')
   async listUsers(@Query() query: AdminSearchQueryDto): Promise<AdminUserItem[]> {
