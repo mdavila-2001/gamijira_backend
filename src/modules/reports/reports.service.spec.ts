@@ -311,4 +311,33 @@ describe('ReportsService', () => {
       expect(await service.getActivityProgress(projectId)).toEqual([]);
     });
   });
+  describe('IN_REVIEW tasks', () => {
+    it('summary counts review tasks inside "in progress" so the scheduled total stays consistent', async () => {
+      dataSource.query.mockResolvedValue([
+        {
+          totalActivities: 3,
+          completedTasks: 2,
+          pendingTasks: 0,
+          inProgressTasks: 1,
+          totalXpGenerated: 100,
+          activeMembersCount: 1,
+        },
+      ]);
+
+      const result = await service.getProjectSummary(projectId);
+
+      const sql = dataSource.query.mock.calls.at(-1)?.[0] as string;
+      expect(sql).toContain("l.status IN ('IN_PROGRESS', 'IN_REVIEW')");
+      expect(result.completionPercentage).toBe(66.67);
+    });
+
+    it('activity progress counts review tasks inside "in progress"', async () => {
+      dataSource.query.mockResolvedValue([]);
+
+      await service.getActivityProgress(projectId);
+
+      const sql = dataSource.query.mock.calls.at(-1)?.[0] as string;
+      expect(sql).toContain("l.status IN ('IN_PROGRESS', 'IN_REVIEW')");
+    });
+  });
 });

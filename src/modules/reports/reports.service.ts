@@ -38,7 +38,9 @@ export class ReportsService {
         COUNT(DISTINCT a.id)::int AS "totalActivities",
         COUNT(DISTINCT CASE WHEN l.status = 'COMPLETED' THEN l.id END)::int AS "completedTasks",
         COUNT(DISTINCT CASE WHEN l.status = 'PENDING' THEN l.id END)::int AS "pendingTasks",
-        COUNT(DISTINCT CASE WHEN l.status = 'IN_PROGRESS' THEN l.id END)::int AS "inProgressTasks",
+        -- "en progreso" agrupa también las tareas en revisión: son trabajo en curso y
+        -- así completadas + pendientes + en progreso suman siempre lo programado.
+        COUNT(DISTINCT CASE WHEN l.status IN ('IN_PROGRESS', 'IN_REVIEW') THEN l.id END)::int AS "inProgressTasks",
         COALESCE(SUM(l.xp_earned), 0)::int AS "totalXpGenerated",
         (
           SELECT COUNT(*)::int FROM project_members pm WHERE pm.project_id = p.id
@@ -191,7 +193,7 @@ export class ReportsService {
         a.xp_reward::int AS "xpReward",
         COUNT(l.id)::int AS "scheduledCount",
         COUNT(CASE WHEN l.status = 'COMPLETED' THEN 1 END)::int AS "completedCount",
-        COUNT(CASE WHEN l.status = 'IN_PROGRESS' THEN 1 END)::int AS "inProgressCount",
+        COUNT(CASE WHEN l.status IN ('IN_PROGRESS', 'IN_REVIEW') THEN 1 END)::int AS "inProgressCount",
         COUNT(CASE WHEN l.status = 'PENDING' THEN 1 END)::int AS "pendingCount",
         COALESCE(SUM(l.xp_earned), 0)::int AS "totalXpEarned",
         MAX(l.completed_at) AS "lastCompletedAt"
