@@ -653,4 +653,87 @@ describe('ActivitiesService', () => {
       expect(result[0].recurrencePattern).toEqual({ freq: 'WEEKLY', days: [1, 3] });
     });
   });
+
+  describe('updateActivityStatus', () => {
+    const activity = {
+      id: 'act-1',
+      projectId,
+      assignedTo: assignedUserId,
+      isActive: true,
+    } as Activity;
+
+    function mockManager(opts: { activity: Activity | null; log?: Partial<ActivityLog>; member?: Partial<ProjectMember> | null }) {
+      const save = vi.fn().mockImplementation((_cls, entity) => Promise.resolve(entity));
+      const manager = {
+        findOne: vi.fn().mockImplementation((cls) => {
+          if (cls === Activity) return Promise.resolve(opts.activity);
+          return Promise.resolve(opts.member ?? null);
+        }),
+        createQueryBuilder: vi.fn().mockReturnValue({
+          setLock: vi.fn().mockReturnThis(),
+          where: vi.fn().mockReturnThis(),
+          getOne: vi.fn().mockResolvedValue(opts.log ?? null),
+        }),
+        create: vi.fn().mockImplementation((_cls, e) => e),
+        save,
+      } as unknown as EntityManager;
+      dataSource.transaction.mockImplementation(async (cb) => cb(manager));
+      return save;
+    }
+
+    it('moves a pending log to IN_REVIEW without touching XP', async () => {
+      const log = { id: 'log-1', status: LogStatus.PENDING, executionDate: '2026-11-02' };
+      const save = mockManager({ activity, log });
+
+      const result = await service.updateActivityStatus(projectId, 'act-1', assignedUserId, {
+        status: LogStatus.IN_REVIEW,
+        executionDate: '2026-11-02',
+      });
+
+      expect(result).toEqual({
+        logId: 'log-1',
+        activityId: 'act-1',
+        status: LogStatus.IN_REVIEW,
+        executionDate: '2026-11-02',
+      });
+      expect(save).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects moving a COMPLETED log', async () => {
+      mockManager({
+        activity,
+        log: { id: 'log-1', status: LogStatus.COMPLETED, executionDate: '2026-11-02' },
+      });
+
+      await expect(
+        service.updateActivityStatus(projectId, 'act-1', assignedUserId, {
+          status: LogStatus.PENDING,
+        }),
+      ).rejects.toThrow(GAMIFICATION_MESSAGES.COMPLETED_STATUS_LOCKED);
+    });
+
+    it('rejects a non-owner moving an activity assigned to someone else', async () => {
+      mockManager({
+        activity,
+        log: { id: 'log-1', status: LogStatus.PENDING, executionDate: '2026-11-02' },
+        member: { role: ProjectRole.MEMBER },
+      });
+
+      await expect(
+        service.updateActivityStatus(projectId, 'act-1', 'other-user', {
+          status: LogStatus.IN_PROGRESS,
+        }),
+      ).rejects.toThrow(GAMIFICATION_MESSAGES.NOT_ASSIGNED_OR_OWNER);
+    });
+
+    it('throws NotFound when the activity is not in the project', async () => {
+      mockManager({ activity: null });
+
+      await expect(
+        service.updateActivityStatus(projectId, 'nope', assignedUserId, {
+          status: LogStatus.IN_PROGRESS,
+        }),
+      ).rejects.toThrow(GAMIFICATION_MESSAGES.ACTIVITY_NOT_IN_PROJECT);
+    });
+  });
 });

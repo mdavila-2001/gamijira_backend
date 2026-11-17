@@ -21,6 +21,7 @@ describe('ActivitiesController', () => {
     getTodayActivities: ReturnType<typeof vi.fn>;
     listProjectActivities: ReturnType<typeof vi.fn>;
     completeActivity: ReturnType<typeof vi.fn>;
+    updateActivityStatus: ReturnType<typeof vi.fn>;
   };
 
   const projectId = '123e4567-e89b-12d3-a456-426614174000';
@@ -33,6 +34,7 @@ describe('ActivitiesController', () => {
       getTodayActivities: vi.fn(),
       listProjectActivities: vi.fn(),
       completeActivity: vi.fn(),
+      updateActivityStatus: vi.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -51,6 +53,24 @@ describe('ActivitiesController', () => {
       .compile();
 
     controller = module.get<ActivitiesController>(ActivitiesController);
+  });
+
+  describe('updateStatus', () => {
+    it('should delegate the status change to ActivitiesService', async () => {
+      const response = {
+        logId: 'log-1',
+        activityId,
+        status: LogStatus.IN_REVIEW,
+        executionDate: '2026-11-02',
+      };
+      service.updateActivityStatus.mockResolvedValue(response);
+
+      const dto = { status: LogStatus.IN_REVIEW } as const;
+      const result = await controller.updateStatus(projectId, activityId, userId, dto);
+
+      expect(result).toEqual(response);
+      expect(service.updateActivityStatus).toHaveBeenCalledWith(projectId, activityId, userId, dto);
+    });
   });
 
   describe('listAll', () => {

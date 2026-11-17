@@ -20,7 +20,9 @@ import { User } from '../../users/entities/user.entity.js';
 import { ProjectActivityItem, TodayActivityItem } from '../dto/activity-response.dto.js';
 import { CompleteActivityDto } from '../dto/complete-activity.dto.js';
 import { CompletionResponseDto } from '../dto/completion-response.dto.js';
+import { ActivityStatusResponseDto } from '../dto/activity-status-response.dto.js';
 import { CreateActivityDto } from '../dto/create-activity.dto.js';
+import { UpdateActivityStatusDto } from '../dto/update-activity-status.dto.js';
 import { ActivityLog } from '../entities/activity-log.entity.js';
 import { RecurrencePatternDto } from '../dto/recurrence-pattern.dto.js';
 import { Activity } from '../entities/activity.entity.js';
@@ -366,6 +368,52 @@ export class ActivitiesService {
         currentLevel: user.currentLevel,
         levelUp: progress.levelUp,
         completedAt: log.completedAt,
+      };
+    });
+  }
+
+  /**
+   * Mueve la ocurrencia de una actividad entre PENDING, IN_PROGRESS e IN_REVIEW.
+   * COMPLETED solo se alcanza por completeActivity (otorga XP) y no se puede revertir.
+   */
+  public async updateActivityStatus(
+    projectId: string,
+    activityId: string,
+    actingUserId: string,
+    dto: UpdateActivityStatusDto,
+  ): Promise<ActivityStatusResponseDto> {
+    const targetDate = dto.executionDate || this.getTodayIsoString();
+
+    return this.dataSource.transaction(async (manager: EntityManager) => {
+      const activity = await manager.findOne(Activity, {
+        where: { id: activityId, projectId, isActive: true },
+      });
+
+      if (!activity) {
+        throw new NotFoundException(GAMIFICATION_MESSAGES.ACTIVITY_NOT_IN_PROJECT);
+      }
+
+      await this.validateAssignmentPermissions(manager, projectId, activity, actingUserId);
+
+      const log = await this.lockOrCreateActivityLog(
+        manager,
+        activityId,
+        activity.assignedTo ?? actingUserId,
+        targetDate,
+      );
+
+      if (log.status === LogStatus.COMPLETED) {
+        throw new ConflictException(GAMIFICATION_MESSAGES.COMPLETED_STATUS_LOCKED);
+      }
+
+      log.status = dto.status;
+      await manager.save(ActivityLog, log);
+
+      return {
+        logId: log.id,
+        activityId: activity.id,
+        status: log.status,
+        executionDate: log.executionDate,
       };
     });
   }

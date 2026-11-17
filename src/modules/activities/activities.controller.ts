@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -19,7 +20,9 @@ import { ProjectRoleGuard } from '../../common/guards/project-role.guard.js';
 import { ProjectActivityItem, TodayActivityItem } from './dto/activity-response.dto.js';
 import { CompleteActivityDto } from './dto/complete-activity.dto.js';
 import { CompletionResponseDto } from './dto/completion-response.dto.js';
+import { ActivityStatusResponseDto } from './dto/activity-status-response.dto.js';
 import { CreateActivityDto } from './dto/create-activity.dto.js';
+import { UpdateActivityStatusDto } from './dto/update-activity-status.dto.js';
 import { TodayActivitiesQueryDto } from './dto/today-activities-query.dto.js';
 import { Activity } from './entities/activity.entity.js';
 import { ActivitiesService } from './services/activities.service.js';
@@ -69,5 +72,17 @@ export class ActivitiesController {
     @Body() dto: CompleteActivityDto,
   ): Promise<CompletionResponseDto> {
     return this.activitiesService.completeActivity(projectId, activityId, userId, dto);
+  }
+
+  @Patch(':activityId/status')
+  @HttpCode(HttpStatus.OK)
+  @ProjectRoles(ProjectRole.OWNER, ProjectRole.MEMBER)
+  async updateStatus(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Param('activityId', ParseUUIDPipe) activityId: string,
+    @GetUser('userId') userId: string,
+    @Body() dto: UpdateActivityStatusDto,
+  ): Promise<ActivityStatusResponseDto> {
+    return this.activitiesService.updateActivityStatus(projectId, activityId, userId, dto);
   }
 }
