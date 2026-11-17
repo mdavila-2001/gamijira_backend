@@ -86,4 +86,4 @@ JWT_EXPIRES_IN=1d
   `GET /admin/users?search=`, `POST /admin/users/:id/xp` (`{ delta, reason }`), `PATCH /admin/users/:id/role`,
   `GET /admin/activities?search=`, `PATCH /admin/activities/:id` (`{ xpReward }`),
   `GET /admin/gamification`, `PUT /admin/gamification`
-- **Reports:** `GET /projects/:projectId/reports/summary`, `GET /projects/:projectId/reports/trends?from=&to=`, `GET /projects/:projectId/reports/members`
+- **Reports:** `GET /projects/:projectId/reports/summary`, `GET /projects/:projectId/reports/trends?from=&to=`, `GET /projects/:projectId/reports/members`, `GET /projects/:projectId/reports/activities` (avance por actividad)

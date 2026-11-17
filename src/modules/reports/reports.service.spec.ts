@@ -3,7 +3,9 @@ import { DataSource } from 'typeorm';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
 import { REPORT_MESSAGES } from '../../common/constants/report-messages.constant.js';
 import { DateRangeQueryDto } from './dto/date-range-query.dto.js';
+import { ActivityType } from '../../common/enums/activity-type.enum.js';
 import {
+  RawActivityProgressRow,
   RawMemberContributionRow,
   RawProjectSummaryRow,
   RawTrendRow,
@@ -239,5 +241,74 @@ describe('ReportsService', () => {
       expect(result[0].completionPercentage).toBe(0);
     });
   });
-});
 
+  describe('getActivityProgress', () => {
+    const baseRow: RawActivityProgressRow = {
+      activityId: 'act-1',
+      title: 'Leer 20 minutos',
+      activityType: ActivityType.RECURRING,
+      assignedToUsername: 'johndoe',
+      xpReward: 50,
+      scheduledCount: 8,
+      completedCount: 6,
+      inProgressCount: 0,
+      pendingCount: 2,
+      totalXpEarned: 330,
+      lastCompletedAt: '2026-11-15T10:00:00.000Z',
+    };
+
+    it('should map per-activity counts and compute completionPercentage', async () => {
+      dataSource.query.mockResolvedValue([baseRow]);
+
+      const result = await service.getActivityProgress(projectId);
+
+      expect(activitiesService.ensureLogsForRange).toHaveBeenCalledWith(
+        projectId,
+        '0000-01-01',
+        '2026-11-16',
+      );
+      expect(result).toEqual([
+        {
+          activityId: 'act-1',
+          title: 'Leer 20 minutos',
+          activityType: ActivityType.RECURRING,
+          assignedToUsername: 'johndoe',
+          xpReward: 50,
+          scheduledCount: 8,
+          completedCount: 6,
+          inProgressCount: 0,
+          pendingCount: 2,
+          completionPercentage: 75,
+          totalXpEarned: 330,
+          lastCompletedAt: '2026-11-15T10:00:00.000Z',
+        },
+      ]);
+    });
+
+    it('should return 0% and null dates for activities without occurrences', async () => {
+      dataSource.query.mockResolvedValue([
+        {
+          ...baseRow,
+          activityType: ActivityType.ONCE,
+          assignedToUsername: null,
+          scheduledCount: 0,
+          completedCount: 0,
+          pendingCount: 0,
+          totalXpEarned: 0,
+          lastCompletedAt: null,
+        },
+      ]);
+
+      const result = await service.getActivityProgress(projectId);
+
+      expect(result[0].completionPercentage).toBe(0);
+      expect(result[0].lastCompletedAt).toBeNull();
+      expect(result[0].assignedToUsername).toBeNull();
+    });
+
+    it('should return an empty list when the project has no active activities', async () => {
+      dataSource.query.mockResolvedValue([]);
+      expect(await service.getActivityProgress(projectId)).toEqual([]);
+    });
+  });
+});

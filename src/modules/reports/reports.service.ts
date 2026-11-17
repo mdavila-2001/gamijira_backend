@@ -2,11 +2,13 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { DataSource } from 'typeorm';
 import { ActivitiesService } from '../activities/services/activities.service.js';
 import { REPORT_MESSAGES } from '../../common/constants/report-messages.constant.js';
+import { ActivityProgressDto } from './dto/activity-progress-response.dto.js';
 import { DateRangeQueryDto } from './dto/date-range-query.dto.js';
 import { MemberContributionDto } from './dto/member-contribution-response.dto.js';
 import { ProjectSummaryResponseDto } from './dto/project-summary-response.dto.js';
 import { ProjectTrendsResponseDto, TrendDataPointDto } from './dto/project-trends-response.dto.js';
 import {
+  RawActivityProgressRow,
   RawMemberContributionRow,
   RawProjectSummaryRow,
   RawTrendRow,
@@ -169,6 +171,56 @@ export class ReportsService {
         completedTasksCount: completed,
         completionPercentage: percentage,
         totalXpContributed: Number(row.totalXpContributed),
+      };
+    });
+  }
+
+  /**
+   * Avance de cada actividad: ocurrencias programadas vs. completadas (Gráfica de barras apiladas).
+   * Las actividades sin ocurrencias aún (p. ej. única con fecha futura) devuelven 0 programadas.
+   */
+  public async getActivityProgress(projectId: string): Promise<ActivityProgressDto[]> {
+    await this.syncLogs(projectId);
+    const rawRows = (await this.dataSource.query(
+      `
+      SELECT
+        a.id AS "activityId",
+        a.title,
+        a.activity_type AS "activityType",
+        u.username AS "assignedToUsername",
+        a.xp_reward::int AS "xpReward",
+        COUNT(l.id)::int AS "scheduledCount",
+        COUNT(CASE WHEN l.status = 'COMPLETED' THEN 1 END)::int AS "completedCount",
+        COUNT(CASE WHEN l.status = 'IN_PROGRESS' THEN 1 END)::int AS "inProgressCount",
+        COUNT(CASE WHEN l.status = 'PENDING' THEN 1 END)::int AS "pendingCount",
+        COALESCE(SUM(l.xp_earned), 0)::int AS "totalXpEarned",
+        MAX(l.completed_at) AS "lastCompletedAt"
+      FROM activities a
+      LEFT JOIN users u ON u.id = a.assigned_to
+      LEFT JOIN activity_logs l ON l.activity_id = a.id
+      WHERE a.project_id = $1 AND a.is_active = TRUE
+      GROUP BY a.id, u.username
+      ORDER BY a.created_at ASC, a.id ASC;
+      `,
+      [projectId],
+    )) as RawActivityProgressRow[];
+
+    return rawRows.map((row) => {
+      const scheduled = Number(row.scheduledCount);
+      const completed = Number(row.completedCount);
+      return {
+        activityId: row.activityId,
+        title: row.title,
+        activityType: row.activityType,
+        assignedToUsername: row.assignedToUsername ?? null,
+        xpReward: Number(row.xpReward),
+        scheduledCount: scheduled,
+        completedCount: completed,
+        inProgressCount: Number(row.inProgressCount),
+        pendingCount: Number(row.pendingCount),
+        completionPercentage: scheduled > 0 ? Number(((completed / scheduled) * 100).toFixed(2)) : 0,
+        totalXpEarned: Number(row.totalXpEarned),
+        lastCompletedAt: row.lastCompletedAt ? new Date(row.lastCompletedAt).toISOString() : null,
       };
     });
   }

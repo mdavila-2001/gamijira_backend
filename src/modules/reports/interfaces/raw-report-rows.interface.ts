@@ -1,3 +1,5 @@
+import { ActivityType } from '../../../common/enums/activity-type.enum.js';
+
 export interface RawProjectSummaryRow {
   totalActivities: number;
   completedTasks: number;
@@ -23,3 +25,17 @@ export interface RawMemberContributionRow {
   totalXpContributed: number;
 }
 
+
+export interface RawActivityProgressRow {
+  activityId: string;
+  title: string;
+  activityType: ActivityType;
+  assignedToUsername: string | null;
+  xpReward: number;
+  scheduledCount: number;
+  completedCount: number;
+  inProgressCount: number;
+  pendingCount: number;
+  totalXpEarned: number;
+  lastCompletedAt: Date | string | null;
+}

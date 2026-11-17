@@ -15,6 +15,7 @@ describe('ReportsController', () => {
     getProjectSummary: ReturnType<typeof vi.fn>;
     getProjectTrends: ReturnType<typeof vi.fn>;
     getMemberContributions: ReturnType<typeof vi.fn>;
+    getActivityProgress: ReturnType<typeof vi.fn>;
   };
 
   const projectId = '123e4567-e89b-12d3-a456-426614174000';
@@ -24,6 +25,7 @@ describe('ReportsController', () => {
       getProjectSummary: vi.fn(),
       getProjectTrends: vi.fn(),
       getMemberContributions: vi.fn(),
+      getActivityProgress: vi.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -105,5 +107,15 @@ describe('ReportsController', () => {
       expect(result).toEqual(mockMembers);
     });
   });
-});
 
+  describe('getActivities', () => {
+    it('should delegate to service.getActivityProgress and return the list', async () => {
+      service.getActivityProgress.mockResolvedValue([]);
+
+      const result = await controller.getActivities(projectId);
+
+      expect(service.getActivityProgress).toHaveBeenCalledWith(projectId);
+      expect(result).toEqual([]);
+    });
+  });
+});

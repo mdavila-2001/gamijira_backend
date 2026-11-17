@@ -12,6 +12,7 @@ import { ProjectRoles } from '../../common/decorators/project-roles.decorator.js
 import { ProjectRole } from '../../common/enums/project-role.enum.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { ProjectRoleGuard } from '../../common/guards/project-role.guard.js';
+import { ActivityProgressDto } from './dto/activity-progress-response.dto.js';
 import { DateRangeQueryDto } from './dto/date-range-query.dto.js';
 import { MemberContributionDto } from './dto/member-contribution-response.dto.js';
 import { ProjectSummaryResponseDto } from './dto/project-summary-response.dto.js';
@@ -50,5 +51,13 @@ export class ReportsController {
   ): Promise<MemberContributionDto[]> {
     return this.reportsService.getMemberContributions(projectId);
   }
-}
 
+  @Get('activities')
+  @HttpCode(HttpStatus.OK)
+  @ProjectRoles(ProjectRole.OWNER, ProjectRole.MEMBER, ProjectRole.VIEWER)
+  async getActivities(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+  ): Promise<ActivityProgressDto[]> {
+    return this.reportsService.getActivityProgress(projectId);
+  }
+}

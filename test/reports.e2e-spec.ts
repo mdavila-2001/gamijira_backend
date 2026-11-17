@@ -38,8 +38,16 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
   let beto: User;
   let caro: User;
 
-  const DAY_1 = '2026-11-09';
-  const DAY_2 = '2026-11-10';
+  // Fechas relativas a hoy (UTC): la suite no depende del día en que se ejecute.
+  const utcDay = (offsetDays: number): string => {
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() + offsetDays);
+    return d.toISOString().split('T')[0];
+  };
+
+  const DAY_0 = utcDay(-3);
+  const DAY_1 = utcDay(-2);
+  const DAY_2 = utcDay(-1);
 
   const createUser = (username: string): Promise<User> =>
     dataSource.getRepository(User).save({
@@ -145,21 +153,44 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
     expect(summary).toMatchObject({
       totalActivities: 2,
       completedTasks: 2,
-      pendingTasks: 1,
+      // DAY_2 (sembrado) + la ocurrencia de hoy que genera el relleno de logs
+      pendingTasks: 2,
       inProgressTasks: 0,
       totalXpGenerated: 150,
       activeMembersCount: 3,
     });
   });
 
+  it('el avance por actividad cuenta ocurrencias programadas y completadas de cada una', async () => {
+    const progress = await reports.getActivityProgress(projectId);
+    const byTitle = new Map(progress.map((a) => [a.title, a]));
+
+    expect(progress).toHaveLength(2);
+    expect(byTitle.get('Asignada a Ana')).toMatchObject({
+      assignedToUsername: 'ana',
+      scheduledCount: 1,
+      completedCount: 1,
+      pendingCount: 0,
+      completionPercentage: 100,
+      totalXpEarned: 100,
+    });
+
+    const daily = byTitle.get('Diaria sin asignar');
+    expect(daily?.assignedToUsername).toBeNull();
+    expect(daily?.completedCount).toBe(1);
+    // DAY_1 (completada) + DAY_2 (pendiente) + hoy (generada por el relleno)
+    expect(daily).toMatchObject({ scheduledCount: 3, pendingCount: 2, completionPercentage: 33.33 });
+    expect(daily?.totalXpEarned).toBe(50);
+  });
+
   it('las tendencias devuelven una serie continua con los conteos por día', async () => {
     const trends = await reports.getProjectTrends(projectId, {
-      from: '2026-11-08',
+      from: DAY_0,
       to: DAY_2,
     });
 
     expect(trends.series).toEqual([
-      { date: '2026-11-08', completedCount: 0, totalScheduledCount: 0, xpEarned: 0 },
+      { date: DAY_0, completedCount: 0, totalScheduledCount: 0, xpEarned: 0 },
       { date: DAY_1, completedCount: 2, totalScheduledCount: 2, xpEarned: 150 },
       { date: DAY_2, completedCount: 0, totalScheduledCount: 1, xpEarned: 0 },
     ]);
@@ -190,7 +221,7 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
   });
 
   it('my-daily programa una actividad única en su fecha y devuelve fechas YYYY-MM-DD', async () => {
-    const dueDate = '2026-11-12';
+    const dueDate = utcDay(1);
     await dataSource.getRepository(Activity).save({
       projectId,
       assignedTo: caro.id,
@@ -214,11 +245,6 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
     expect(items.length).toBeGreaterThan(0);
     expect(items.every((i) => i.executionDate === DAY_1)).toBe(true);
   });
-  const utcDay = (offsetDays: number): string => {
-    const d = new Date();
-    d.setUTCDate(d.getUTCDate() + offsetDays);
-    return d.toISOString().split('T')[0];
-  };
 
   it('genera los logs de días que nadie abrió y los cuenta como programados', async () => {
     const project = await dataSource
