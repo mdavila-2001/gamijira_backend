@@ -14,6 +14,7 @@ import {
   ProjectDetailResponse,
   UserProjectSummary,
 } from './dto/project-response.dto.js';
+import { ActivitiesService } from '../activities/services/activities.service.js';
 import { ProjectMember } from './entities/project-member.entity.js';
 import { Project } from './entities/project.entity.js';
 import { ProjectsRepository } from './projects.repository.js';
@@ -23,6 +24,10 @@ describe('ProjectsService', () => {
   let service: ProjectsService;
   let dataSource: {
     transaction: ReturnType<typeof vi.fn>;
+  };
+  let activitiesService: {
+    ensureLogsForProjects: ReturnType<typeof vi.fn>;
+    getTodayIsoString: ReturnType<typeof vi.fn>;
   };
   let repository: {
     getUserProjects: ReturnType<typeof vi.fn>;
@@ -39,6 +44,10 @@ describe('ProjectsService', () => {
     dataSource = {
       transaction: vi.fn(),
     };
+    activitiesService = {
+      ensureLogsForProjects: vi.fn().mockResolvedValue(0),
+      getTodayIsoString: vi.fn().mockReturnValue('2026-11-19'),
+    };
     repository = {
       getUserProjects: vi.fn(),
       findProjectByIdWithMembers: vi.fn(),
@@ -53,6 +62,7 @@ describe('ProjectsService', () => {
     service = new ProjectsService(
       dataSource as unknown as DataSource,
       repository as unknown as ProjectsRepository,
+      activitiesService as unknown as ActivitiesService,
     );
   });
 
@@ -173,6 +183,62 @@ describe('ProjectsService', () => {
       const result = await service.findAllUserProjects(userId);
       expect(result).toEqual(mockProjects);
       expect(repository.getUserProjects).toHaveBeenCalledWith(userId);
+    });
+
+    const project = (id: string, completed: number, total: number): UserProjectSummary => ({
+      id,
+      name: id,
+      description: null,
+      ownerId: 'user-uuid',
+      isArchived: false,
+      myRole: ProjectRole.OWNER,
+      createdAt: new Date(),
+      membersCount: 1,
+      completedTasksCount: completed,
+      totalTasksCount: total,
+    });
+
+    it('should backfill the logs of all the user projects in one call before counting progress', async () => {
+      repository.getUserProjects.mockResolvedValue([project('p1', 0, 0), project('p2', 0, 0)]);
+
+      await service.findAllUserProjects('user-uuid');
+
+      expect(activitiesService.ensureLogsForProjects).toHaveBeenCalledTimes(1);
+      expect(activitiesService.ensureLogsForProjects).toHaveBeenCalledWith(
+        ['p1', 'p2'],
+        '0000-01-01',
+        '2026-11-19',
+      );
+    });
+
+    it('should query again only when the backfill created new logs, so the counts include them', async () => {
+      repository.getUserProjects
+        .mockResolvedValueOnce([project('p1', 0, 0)])
+        .mockResolvedValueOnce([project('p1', 0, 5)]);
+      activitiesService.ensureLogsForProjects.mockResolvedValue(5);
+
+      const result = await service.findAllUserProjects('user-uuid');
+
+      expect(repository.getUserProjects).toHaveBeenCalledTimes(2);
+      expect(result[0].totalTasksCount).toBe(5);
+    });
+
+    it('should not query twice when every log already existed', async () => {
+      repository.getUserProjects.mockResolvedValue([project('p1', 1, 5)]);
+      activitiesService.ensureLogsForProjects.mockResolvedValue(0);
+
+      await service.findAllUserProjects('user-uuid');
+
+      expect(repository.getUserProjects).toHaveBeenCalledTimes(1);
+    });
+
+    it('should skip the backfill when the user has no projects', async () => {
+      repository.getUserProjects.mockResolvedValue([]);
+
+      const result = await service.findAllUserProjects('user-uuid');
+
+      expect(result).toEqual([]);
+      expect(activitiesService.ensureLogsForProjects).not.toHaveBeenCalled();
     });
   });
 

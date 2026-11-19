@@ -14,6 +14,8 @@ import { XpAdjustment } from '../src/modules/gamification/entities/xp-adjustment
 import { GamificationSettingsService } from '../src/modules/gamification/services/gamification-settings.service.js';
 import { ProjectMember } from '../src/modules/projects/entities/project-member.entity.js';
 import { Project } from '../src/modules/projects/entities/project.entity.js';
+import { ProjectsRepository } from '../src/modules/projects/projects.repository.js';
+import { ProjectsService } from '../src/modules/projects/projects.service.js';
 import { ReportsService } from '../src/modules/reports/reports.service.js';
 import { User } from '../src/modules/users/entities/user.entity.js';
 
@@ -373,5 +375,101 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       [dani.id],
     )) as { d: string }[];
     expect(stored[0].d).toBe(today);
+  });
+  describe('relleno de logs en el listado de proyectos y atribución en my-daily', () => {
+    const iso = (offsetDays: number): string => {
+      const d = new Date();
+      d.setUTCDate(d.getUTCDate() + offsetDays);
+      return d.toISOString().split('T')[0];
+    };
+
+    const projectWith = async (name: string, members: User[]): Promise<string> => {
+      const p = await dataSource
+        .getRepository(Project)
+        .save({ name, description: null, ownerId: members[0].id });
+      await dataSource.getRepository(ProjectMember).save(
+        members.map((u, i) => ({
+          projectId: p.id,
+          userId: u.id,
+          role: i === 0 ? ProjectRole.OWNER : ProjectRole.MEMBER,
+        })),
+      );
+      return p.id;
+    };
+
+    const dailyCreatedDaysAgo = async (pid: string, title: string, days: number) => {
+      const a = await dataSource.getRepository(Activity).save({
+        projectId: pid,
+        assignedTo: null,
+        title,
+        activityType: ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY },
+        xpReward: 50,
+      });
+      await dataSource.query(`UPDATE activities SET created_at = $2::date + time '12:00' WHERE id = $1`, [
+        a.id,
+        iso(-days),
+      ]);
+      return a;
+    };
+
+    it('la tarjeta del proyecto cuenta los días que nadie abrió, igual que el reporte', async () => {
+      const pid = await projectWith('Tarjeta', [ana]);
+      await dailyCreatedDaysAgo(pid, 'Diaria vieja', 4); // hace 4 días .. hoy = 5 ocurrencias
+      const projects = new ProjectsService(
+        dataSource,
+        new ProjectsRepository(dataSource),
+        activities,
+      );
+
+      const card = (await projects.findAllUserProjects(ana.id)).find((p) => p.id === pid);
+      const summary = await reports.getProjectSummary(pid);
+
+      expect(card?.totalTasksCount).toBe(5);
+      expect(card?.completedTasksCount).toBe(0);
+      expect(card?.totalTasksCount).toBe(
+        summary.completedTasks + summary.pendingTasks + summary.inProgressTasks,
+      );
+    });
+
+    it('el listado es estable: una segunda llamada no crea más logs ni cambia los conteos', async () => {
+      const pid = await projectWith('Estable', [ana]);
+      await dailyCreatedDaysAgo(pid, 'Diaria', 2);
+      const projects = new ProjectsService(dataSource, new ProjectsRepository(dataSource), activities);
+      const count = async (): Promise<number> =>
+        Number(
+          (
+            await dataSource.query(
+              `SELECT COUNT(*) AS c FROM activity_logs l JOIN activities a ON a.id = l.activity_id WHERE a.project_id = $1`,
+              [pid],
+            )
+          )[0].c,
+        );
+
+      const first = (await projects.findAllUserProjects(ana.id)).find((p) => p.id === pid);
+      const logsAfterFirst = await count();
+      const second = (await projects.findAllUserProjects(ana.id)).find((p) => p.id === pid);
+
+      expect(first?.totalTasksCount).toBe(3);
+      expect(second?.totalTasksCount).toBe(3);
+      expect(await count()).toBe(logsAfterFirst);
+    });
+
+    it('my-daily no atribuye una actividad sin asignar a quien abre la pantalla', async () => {
+      const pid = await projectWith('Sin asignar', [ana, beto]);
+      await dailyCreatedDaysAgo(pid, 'De todos', 0);
+
+      await activities.getMyDailyActivities(beto.id, iso(0));
+
+      const logs = (await dataSource.query(
+        `SELECT l.user_id FROM activity_logs l JOIN activities a ON a.id = l.activity_id WHERE a.project_id = $1`,
+        [pid],
+      )) as { user_id: string | null }[];
+      const members = await reports.getMemberContributions(pid);
+
+      expect(logs).toHaveLength(1);
+      expect(logs[0].user_id).toBeNull();
+      expect(members.every((m) => m.assignedTasksCount === 0)).toBe(true);
+    });
   });
 });

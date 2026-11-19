@@ -80,7 +80,14 @@ describe('AuthController', () => {
           id: 'user-uuid',
           email: 'test@example.com',
           username: 'testuser',
+          firstName: 'Test',
+          middleName: null,
+          paternalSurname: 'User',
+          maternalSurname: null,
           systemRole: SystemRole.USER,
+          totalXp: 0,
+          currentLevel: 1,
+          currentStreak: 0,
         },
       };
 
