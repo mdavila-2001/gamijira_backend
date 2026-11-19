@@ -49,6 +49,7 @@ JWT_EXPIRES_IN=1d
 - `yarn start:dev` — Levanta el servidor con recarga en caliente.
 - `yarn build` — Compila el proyecto en `dist/`.
 - `yarn test` — Ejecuta todas las pruebas unitarias con Vitest (132 tests en 23 archivos).
+- `yarn typecheck` — Comprueba los tipos con `tsc --noEmit` (incluye los specs).
 - `yarn lint` — Ejecuta el análisis estático con `oxlint --type-aware`.
 - `yarn test:e2e` — Pruebas de integración contra Postgres real (ver más abajo).
 - `node scripts/promote-admin.mjs correo@ejemplo.com` — Promueve a `SUPER_ADMIN` a un usuario ya registrado.
@@ -82,9 +83,28 @@ node scripts/seed-demo.mjs
 
 Contraseña de todos: `Demo1234!`. Usuarios: `demo.admin@` (administrador), `demo.ana@` (dueña del proyecto principal), `demo.beto@` y `demo.carla@` (miembros) y `demo.diego@` (visor). El script solo toca esos usuarios y sus proyectos, es idempotente y `--remove` los borra. No se ejecuta con `NODE_ENV=production` salvo con `--force`.
 
+## Seguridad HTTP
+
+- **Cabeceras:** `helmet` agrega `Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options`, `Content-Security-Policy` y otras, y se oculta `X-Powered-By`.
+- **Límite de intentos en `/auth`:** `POST /auth/login` y `POST /auth/register` responden `429` con un mensaje en español al superar el límite. El login cuenta **por IP** y **por cuenta** (correo, sin distinguir mayúsculas), así que quien prueba contraseñas contra un correo se bloquea sin afectar a otras personas que comparten su IP. El registro solo cuenta por IP. El bloqueo aplica aunque se acierte la contraseña.
+
+| Variable | Por defecto | Qué controla |
+|---|---|---|
+| `AUTH_RATE_LIMIT_IP` | `30` | Intentos por IP y ventana |
+| `AUTH_RATE_LIMIT_ACCOUNT` | `8` | Intentos de login por cuenta y ventana |
+| `AUTH_RATE_LIMIT_WINDOW_SECONDS` | `60` | Duración de la ventana |
+| `TRUST_PROXY` | sin definir | Detrás de un proxy inverso (Render, nginx, Vercel…) define `1` (saltos de proxy) para que el límite use la IP real del cliente; sin esto todos los usuarios compartirían la IP del proxy |
+
 ## CORS
 
 Por defecto se aceptan todos los orígenes (cómodo en desarrollo). En producción define `CORS_ORIGINS` con la lista de orígenes permitidos separada por comas, por ejemplo `CORS_ORIGINS=https://gamijira.ejemplo.com`. La ruta raíz `GET /api/v1` es pública y sirve de health check.
+
+## Integración continua
+
+`.github/workflows/ci.yml` se ejecuta en cada pull request y en cada push a `master`:
+
+- **verify:** `yarn install --immutable`, `yarn build`, `yarn typecheck`, `yarn lint` y `yarn test`.
+- **integration:** `yarn test:e2e` contra un Postgres 16 de servicio, en `UTC` y en `America/La_Paz`.
 
 ## Pruebas
 
