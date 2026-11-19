@@ -84,6 +84,40 @@ describe('ActivitiesService', () => {
       expect(activityRepository.save).not.toHaveBeenCalled();
     });
 
+    it('should reject a WEEKLY recurrence without days, because it would never be scheduled', async () => {
+      for (const days of [undefined, []]) {
+        const dto: CreateActivityDto = {
+          title: 'Semanal sin días',
+          activityType: ActivityType.RECURRING,
+          recurrencePattern: { freq: RecurrenceFrequency.WEEKLY, days },
+        };
+
+        await expect(service.createActivity(projectId, dto, SystemRole.USER)).rejects.toThrow(
+          new BadRequestException(ACTIVITY_MESSAGES.WEEKLY_DAYS_REQUIRED),
+        );
+      }
+      expect(activityRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('should accept a WEEKLY recurrence with days and DAILY/WEEKDAYS without days', async () => {
+      activityRepository.create.mockImplementation((v: Partial<Activity>) => v);
+      activityRepository.save.mockImplementation((v: Partial<Activity>) => Promise.resolve(v));
+      const patterns = [
+        { freq: RecurrenceFrequency.WEEKLY, days: [1, 3] },
+        { freq: RecurrenceFrequency.DAILY },
+        { freq: RecurrenceFrequency.WEEKDAYS },
+      ];
+
+      for (const recurrencePattern of patterns) {
+        const dto: CreateActivityDto = {
+          title: 'Recurrente',
+          activityType: ActivityType.RECURRING,
+          recurrencePattern,
+        };
+        await expect(service.createActivity(projectId, dto, SystemRole.USER)).resolves.toBeDefined();
+      }
+    });
+
     it('should default xpReward to 50 when a non-admin user does not send it', async () => {
       const dto: CreateActivityDto = {
         title: 'Task sin XP',
@@ -543,6 +577,25 @@ describe('ActivitiesService', () => {
       expect(result[0].status).toBe(LogStatus.PENDING);
     });
   });
+  describe('getMyDailyActivities (unassigned activities)', () => {
+    it('should create the log without a user when the activity has no assignee, so it is not credited to whoever opens the screen', async () => {
+      const targetDate = '2026-11-11';
+      recurrenceEvaluator.shouldExecuteOnDate.mockReturnValue(true);
+      dataSource.query
+        .mockResolvedValueOnce([
+          { id: 'act-open', projectId, assignedTo: null, activityType: ActivityType.RECURRING },
+        ])
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce([]);
+
+      await service.getMyDailyActivities('user-who-opens-the-screen', targetDate);
+
+      const insertCall = dataSource.query.mock.calls[1];
+      expect(String(insertCall[0])).toContain('INSERT INTO activity_logs');
+      expect(insertCall[1]).toEqual(['act-open', null, targetDate]);
+    });
+  });
+
   describe('ensureLogsForRange', () => {
     const buildActivity = (overrides: Partial<Activity>): Activity =>
       ({
