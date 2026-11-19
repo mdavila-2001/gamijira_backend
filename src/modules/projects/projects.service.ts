@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { ActivitiesService } from '../activities/services/activities.service.js';
 import { PROJECT_MESSAGES } from '../../common/constants/project-messages.constant.js';
 import { ProjectRole } from '../../common/enums/project-role.enum.js';
 import { AddMemberDto } from './dto/add-member.dto.js';
@@ -33,6 +34,7 @@ export class ProjectsService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly projectsRepository: ProjectsRepository,
+    private readonly activitiesService: ActivitiesService,
   ) {}
 
   async createProject(userId: string, dto: CreateProjectDto): Promise<Project> {
@@ -59,7 +61,20 @@ export class ProjectsService {
   }
 
   async findAllUserProjects(userId: string): Promise<UserProjectSummary[]> {
-    return this.projectsRepository.getUserProjects(userId);
+    const projects = await this.projectsRepository.getUserProjects(userId);
+    if (projects.length === 0) {
+      return projects;
+    }
+
+    // El progreso de cada tarjeta cuenta logs: se rellenan los días que nadie
+    // abrió para que coincida con lo que muestran los reportes. Solo se vuelve
+    // a consultar si se creó algún log nuevo.
+    const created = await this.activitiesService.ensureLogsForProjects(
+      projects.map((p) => p.id),
+      '0000-01-01',
+      this.activitiesService.getTodayIsoString(),
+    );
+    return created > 0 ? this.projectsRepository.getUserProjects(userId) : projects;
   }
 
   async findProjectById(projectId: string, userId: string): Promise<ProjectDetailResponse> {

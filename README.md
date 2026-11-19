@@ -53,6 +53,7 @@ JWT_EXPIRES_IN=1d
 - `yarn test:e2e` — Pruebas de integración contra Postgres real (ver más abajo).
 - `node scripts/promote-admin.mjs correo@ejemplo.com` — Promueve a `SUPER_ADMIN` a un usuario ya registrado.
 - `node scripts/set-password.mjs correo@ejemplo.com [contraseña]` — Cambia la contraseña de un usuario; sin contraseña genera una aleatoria y la imprime una sola vez.
+- `node scripts/seed-demo.mjs [--remove]` — Carga datos de demostración (5 usuarios, 2 proyectos y 14 días de historial) para presentar la plataforma; ver "Datos de demostración".
 - `node scripts/cleanup-e2e.mjs [--dry-run]` — Borra los datos creados por la prueba end to end del frontend (usuarios `e2e_*@test.local`).
 
 > Los scripts leen la conexión de `.env` (`DATABASE_URL` o `DB_*`), igual que el servidor.
@@ -65,9 +66,25 @@ JWT_EXPIRES_IN=1d
 - **Administración de la gamificación:** un `SUPER_ADMIN` puede ajustar el XP de cualquier usuario (queda registrado en `xp_adjustments` con quién, cuánto y por qué; el XP nunca baja de 0), dar o quitar el rol de administrador a otros usuarios (no el propio), editar el XP base de actividades y configurar las reglas: bono de racha por día, días de racha con bono máximo y factor de la curva de niveles. Las reglas viven en la tabla `gamification_settings` (una sola fila, creada con los valores originales: 0.05, 10 y 0.1). Si cambia el factor de nivel, el nivel de todos los usuarios se recalcula con su XP actual. Cambiar el XP de una actividad no modifica lo ya ganado.
 - **XP de una actividad:** solo un `SUPER_ADMIN` puede enviar `xpReward` al crear una actividad (para el resto responde `403`). Si se omite, la actividad vale 50 XP. El registro siempre crea usuarios `USER`; el primer administrador se crea con `scripts/promote-admin.mjs`. El rol viaja en el token: tras promover a alguien debe volver a iniciar sesión.
 - **Fechas en UTC:** "hoy", las ocurrencias de actividades recurrentes, las rachas y los reportes usan la fecha UTC (`YYYY-MM-DD`). Desde las 20:00 en Bolivia (UTC-4) ya es el día siguiente en UTC.
-- **Logs diarios:** las ocurrencias se generan de forma perezosa al consultar `today` y `my-daily`; además, los reportes rellenan los días que nadie abrió (hasta 90 días atrás y nunca antes de la creación de la actividad), de modo que cuentan como programados/pendientes.
+- **Logs diarios:** las ocurrencias se generan de forma perezosa al consultar `today` y `my-daily`; además, los reportes **y el listado de proyectos** (`GET /projects`) rellenan los días que nadie abrió (hasta 90 días atrás y nunca antes de la creación de la actividad), de modo que cuentan como programados/pendientes y el progreso de la tarjeta coincide con el del reporte. El relleno es idempotente. Una actividad sin responsable queda con el log sin usuario hasta que alguien la completa (no se atribuye a quien abre `my-daily`).
+- **Actividades semanales:** una recurrencia `WEEKLY` debe incluir al menos un día (`recurrencePattern.days`, 1 = lunes … 7 = domingo); sin días nunca se programaría y el API responde `400`.
 - **Buscador de usuarios:** `GET /users?search=` exige al menos 2 caracteres; con menos devuelve una lista vacía.
 - **JWT:** en producción `JWT_SECRET` es obligatorio (el servidor no arranca sin él).
+
+## Datos de demostración
+
+Para una presentación conviene tener historial: sin él las gráficas de tendencia salen planas. `scripts/seed-demo.mjs` crea usuarios `demo.*@gamijira.demo` con 14 días de actividad coherente (el XP, el nivel y la racha de cada usuario se calculan con las mismas reglas del backend).
+
+```bash
+yarn start:dev            # una vez, para que se creen las tablas
+node scripts/seed-demo.mjs
+```
+
+Contraseña de todos: `Demo1234!`. Usuarios: `demo.admin@` (administrador), `demo.ana@` (dueña del proyecto principal), `demo.beto@` y `demo.carla@` (miembros) y `demo.diego@` (visor). El script solo toca esos usuarios y sus proyectos, es idempotente y `--remove` los borra. No se ejecuta con `NODE_ENV=production` salvo con `--force`.
+
+## CORS
+
+Por defecto se aceptan todos los orígenes (cómodo en desarrollo). En producción define `CORS_ORIGINS` con la lista de orígenes permitidos separada por comas, por ejemplo `CORS_ORIGINS=https://gamijira.ejemplo.com`. La ruta raíz `GET /api/v1` es pública y sirve de health check.
 
 ## Pruebas
 

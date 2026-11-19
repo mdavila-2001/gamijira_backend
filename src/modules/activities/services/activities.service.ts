@@ -6,12 +6,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { ACTIVITY_MESSAGES } from '../../../common/constants/activity-messages.constant.js';
 import { GAMIFICATION_MESSAGES } from '../../../common/constants/gamification-messages.constant.js';
 import { ActivityType } from '../../../common/enums/activity-type.enum.js';
 import { LogStatus } from '../../../common/enums/log-status.enum.js';
 import { ProjectRole } from '../../../common/enums/project-role.enum.js';
+import { RecurrenceFrequency } from '../../../common/enums/recurrence-frequency.enum.js';
 import { SystemRole } from '../../../common/enums/system-role.enum.js';
 import { GamificationCalculatorService } from '../../gamification/services/gamification-calculator.service.js';
 import { GamificationSettingsService } from '../../gamification/services/gamification-settings.service.js';
@@ -66,6 +67,15 @@ export class ActivitiesService {
   ): Promise<Activity> {
     if (dto.xpReward !== undefined && systemRole !== SystemRole.SUPER_ADMIN) {
       throw new ForbiddenException(ACTIVITY_MESSAGES.XP_REWARD_ADMIN_ONLY);
+    }
+
+    if (
+      dto.activityType === ActivityType.RECURRING &&
+      dto.recurrencePattern?.freq === RecurrenceFrequency.WEEKLY &&
+      !dto.recurrencePattern.days?.length
+    ) {
+      // Sin días una actividad semanal nunca se programaría.
+      throw new BadRequestException(ACTIVITY_MESSAGES.WEEKLY_DAYS_REQUIRED);
     }
 
     if (dto.assignedTo) {
@@ -159,7 +169,8 @@ export class ActivitiesService {
     for (const act of applicableActivities) {
       await this.idempotentInsertActivityLog(
         act.id,
-        act.assignedTo ?? userId,
+        // Sin responsable: el log queda sin usuario hasta que alguien la complete.
+        act.assignedTo,
         targetDateStr,
       );
     }
@@ -250,16 +261,27 @@ export class ActivitiesService {
    * ni antes de la creación de cada actividad. Es idempotente.
    */
   async ensureLogsForRange(projectId: string, from: string, to: string): Promise<void> {
+    await this.ensureLogsForProjects([projectId], from, to);
+  }
+
+  /**
+   * Igual que `ensureLogsForRange` pero para varios proyectos en una sola
+   * consulta de inserción. Devuelve cuántos logs nuevos creó (0 si ya estaban).
+   */
+  async ensureLogsForProjects(projectIds: string[], from: string, to: string): Promise<number> {
+    if (projectIds.length === 0) {
+      return 0;
+    }
     const today = this.getTodayIsoString();
     const earliest = this.addDays(today, -MAX_BACKFILL_DAYS);
     const rangeStart = from < earliest ? earliest : from;
     const rangeEnd = to > today ? today : to;
     if (rangeStart > rangeEnd) {
-      return;
+      return 0;
     }
 
     const activities = await this.activityRepository.find({
-      where: { projectId, isActive: true },
+      where: { projectId: In(projectIds), isActive: true },
     });
 
     const activityIds: string[] = [];
@@ -279,18 +301,20 @@ export class ActivitiesService {
     }
 
     if (activityIds.length === 0) {
-      return;
+      return 0;
     }
 
-    await this.dataSource.query(
+    const inserted = (await this.dataSource.query(
       `
       INSERT INTO activity_logs (activity_id, user_id, execution_date)
       SELECT t.activity_id, t.user_id, t.execution_date
       FROM unnest($1::uuid[], $2::uuid[], $3::date[]) AS t(activity_id, user_id, execution_date)
-      ON CONFLICT (activity_id, execution_date) DO NOTHING;
+      ON CONFLICT (activity_id, execution_date) DO NOTHING
+      RETURNING id;
       `,
       [activityIds, userIds, dates],
-    );
+    )) as unknown;
+    return Array.isArray(inserted) ? inserted.length : 0;
   }
 
   private addDays(isoDate: string, days: number): string {
