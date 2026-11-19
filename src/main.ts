@@ -1,6 +1,8 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
+import { applySecurity } from './config/security.js';
 
 async function bootstrap(): Promise<void> {
   try {
@@ -9,19 +11,9 @@ async function bootstrap(): Promise<void> {
     // Archivo .env no encontrado o no requerido en producción
   }
 
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
-  // CORS_ORIGINS (lista separada por comas) fija los orígenes permitidos en
-  // producción; si no se define, se acepta cualquier origen (desarrollo).
-  const corsOrigins = process.env.CORS_ORIGINS?.split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-
-  app.enableCors({
-    origin: corsOrigins?.length ? corsOrigins : true,
-    methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
-    credentials: true,
-  });
+  applySecurity(app);
 
   app.setGlobalPrefix('api/v1');
 
