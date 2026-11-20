@@ -2,6 +2,7 @@ import { UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test, TestingModule } from '@nestjs/testing';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
+import { AUTH_MESSAGES } from '../../common/constants/auth-messages.constant.js';
 import { SystemRole } from '../../common/enums/system-role.enum.js';
 import {
   AuthenticatedUserResponse,
@@ -96,7 +97,7 @@ describe('AuthService', () => {
       usersService.validateCredentials.mockResolvedValue(null);
 
       await expect(authService.login(loginDto)).rejects.toThrow(
-        new UnauthorizedException('Invalid credentials'),
+        new UnauthorizedException(AUTH_MESSAGES.INVALID_CREDENTIALS),
       );
       expect(usersService.validateCredentials).toHaveBeenCalledWith(
         'user@test.com',

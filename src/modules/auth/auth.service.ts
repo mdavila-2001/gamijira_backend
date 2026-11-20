@@ -1,5 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { AUTH_MESSAGES } from '../../common/constants/auth-messages.constant.js';
 import {
   AuthenticatedUserResponse,
   CreatedUserResponse,
@@ -63,7 +64,7 @@ export class AuthService {
     );
 
     if (!validatedUser) {
-      throw new UnauthorizedException('Invalid credentials');
+      throw new UnauthorizedException(AUTH_MESSAGES.INVALID_CREDENTIALS);
     }
 
     return validatedUser;

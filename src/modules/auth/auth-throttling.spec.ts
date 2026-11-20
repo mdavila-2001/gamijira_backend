@@ -3,6 +3,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AUTH_MESSAGES } from '../../common/constants/auth-messages.constant.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import {
@@ -22,7 +23,7 @@ const newUser = (n: number) => ({
 
 async function createApp(): Promise<INestApplication> {
   const authService = {
-    login: vi.fn().mockRejectedValue(new UnauthorizedException('Invalid credentials')),
+    login: vi.fn().mockRejectedValue(new UnauthorizedException(AUTH_MESSAGES.INVALID_CREDENTIALS)),
     register: vi.fn().mockResolvedValue({ id: 'u1' }),
   };
   const moduleRef = await Test.createTestingModule({

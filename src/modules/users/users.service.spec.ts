@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
+import { AUTH_MESSAGES } from '../../common/constants/auth-messages.constant.js';
 import { SystemRole } from '../../common/enums/system-role.enum.js';
 import {
   AuthenticatedUserDbRecord,
@@ -106,7 +107,7 @@ describe('UsersService', () => {
       usersRepository.createUserWithPgcrypto.mockRejectedValue(postgresDuplicateError);
 
       await expect(usersService.create(createData)).rejects.toThrow(
-        new ConflictException('Email or username already exists'),
+        new ConflictException(AUTH_MESSAGES.EMAIL_OR_USERNAME_EXISTS),
       );
     });
 

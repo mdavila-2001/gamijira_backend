@@ -1,4 +1,5 @@
 import { ConflictException, Injectable } from '@nestjs/common';
+import { AUTH_MESSAGES } from '../../common/constants/auth-messages.constant.js';
 import { SystemRole } from '../../common/enums/system-role.enum.js';
 import {
   AuthenticatedUserDbRecord,
@@ -66,7 +67,7 @@ export class UsersService {
       return this.mapToCreatedUserResponse(record);
     } catch (error: unknown) {
       if (isPostgresError(error) && error.code === '23505') {
-        throw new ConflictException('Email or username already exists');
+        throw new ConflictException(AUTH_MESSAGES.EMAIL_OR_USERNAME_EXISTS);
       }
       throw error;
     }
