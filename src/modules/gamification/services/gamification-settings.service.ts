@@ -17,23 +17,26 @@ export class GamificationSettingsService {
 
   /** Devuelve las reglas vigentes; si aún no existen, crea la fila con los valores originales. */
   async get(): Promise<GamificationSettings> {
-    let rows = await this.select();
-    if (rows.length === 0) {
-      await this.dataSource.query(
-        `
-        INSERT INTO gamification_settings (id, streak_bonus_per_day, max_streak_days, level_factor)
-        VALUES (1, $1, $2, $3)
-        ON CONFLICT (id) DO NOTHING;
-        `,
-        [
-          DEFAULT_GAMIFICATION_SETTINGS.streakBonusPerDay,
-          DEFAULT_GAMIFICATION_SETTINGS.maxStreakDays,
-          DEFAULT_GAMIFICATION_SETTINGS.levelFactor,
-        ],
-      );
-      rows = await this.select();
+    const existing = await this.select();
+    if (existing.length > 0) {
+      return this.map(existing[0]);
     }
-    return this.map(rows[0]);
+
+    await this.dataSource.query(
+      `
+      INSERT INTO gamification_settings (id, streak_bonus_per_day, max_streak_days, level_factor)
+      VALUES (1, $1, $2, $3)
+      ON CONFLICT (id) DO NOTHING;
+      `,
+      [
+        DEFAULT_GAMIFICATION_SETTINGS.streakBonusPerDay,
+        DEFAULT_GAMIFICATION_SETTINGS.maxStreakDays,
+        DEFAULT_GAMIFICATION_SETTINGS.levelFactor,
+      ],
+    );
+
+    const [created] = await this.select();
+    return this.map(created);
   }
 
   /**

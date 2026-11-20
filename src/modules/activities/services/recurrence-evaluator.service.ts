@@ -4,6 +4,14 @@ import { RecurrenceFrequency } from '../../../common/enums/recurrence-frequency.
 import { RecurrencePatternDto } from '../dto/recurrence-pattern.dto.js';
 import { Activity } from '../entities/activity.entity.js';
 
+type PatternMatcher = (pattern: RecurrencePatternDto, isoDay: number) => boolean;
+
+const PATTERN_MATCHERS: Record<RecurrenceFrequency, PatternMatcher> = {
+  [RecurrenceFrequency.DAILY]: () => true,
+  [RecurrenceFrequency.WEEKDAYS]: (_pattern, isoDay) => isoDay >= 1 && isoDay <= 5,
+  [RecurrenceFrequency.WEEKLY]: (pattern, isoDay) => Boolean(pattern.days?.includes(isoDay)),
+};
+
 @Injectable()
 export class RecurrenceEvaluatorService {
   /**
@@ -34,23 +42,8 @@ export class RecurrenceEvaluatorService {
     const date = new Date(`${targetDateStr}T00:00:00Z`);
     const dayOfWeek = date.getUTCDay();
     const isoDayOfWeek = dayOfWeek === 0 ? 7 : dayOfWeek;
-
-    switch (pattern.freq) {
-      case RecurrenceFrequency.DAILY:
-        return true;
-
-      case RecurrenceFrequency.WEEKDAYS:
-        return isoDayOfWeek >= 1 && isoDayOfWeek <= 5;
-
-      case RecurrenceFrequency.WEEKLY:
-        if (!pattern.days || pattern.days.length === 0) {
-          return false;
-        }
-        return pattern.days.includes(isoDayOfWeek);
-
-      default:
-        return false;
-    }
+    const matcher: PatternMatcher | undefined = PATTERN_MATCHERS[pattern.freq];
+    return matcher ? matcher(pattern, isoDayOfWeek) : false;
   }
 }
 

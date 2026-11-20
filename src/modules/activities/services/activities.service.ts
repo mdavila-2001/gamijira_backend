@@ -123,9 +123,11 @@ export class ActivitiesService {
       this.recurrenceEvaluator.shouldExecuteOnDate(act, targetDateStr),
     );
 
-    for (const act of applicableActivities) {
-      await this.idempotentInsertActivityLog(act.id, act.assignedTo, targetDateStr);
-    }
+    await Promise.all(
+      applicableActivities.map((act) =>
+        this.idempotentInsertActivityLog(act.id, act.assignedTo, targetDateStr),
+      ),
+    );
 
     return this.queryTodayActivitiesWithLogs(projectId, targetDateStr);
   }
@@ -166,14 +168,16 @@ export class ActivitiesService {
       this.recurrenceEvaluator.shouldExecuteOnDate(act, targetDateStr),
     );
 
-    for (const act of applicableActivities) {
-      await this.idempotentInsertActivityLog(
-        act.id,
-        // Sin responsable: el log queda sin usuario hasta que alguien la complete.
-        act.assignedTo,
-        targetDateStr,
-      );
-    }
+    await Promise.all(
+      applicableActivities.map((act) =>
+        this.idempotentInsertActivityLog(
+          act.id,
+          // Sin responsable: el log queda sin usuario hasta que alguien la complete.
+          act.assignedTo,
+          targetDateStr,
+        ),
+      ),
+    );
 
     const logsQuery = `
       SELECT 
@@ -284,25 +288,25 @@ export class ActivitiesService {
       where: { projectId: In(projectIds), isActive: true },
     });
 
-    const activityIds: string[] = [];
-    const userIds: (string | null)[] = [];
-    const dates: string[] = [];
-
-    for (const activity of activities) {
+    const occurrences = activities.flatMap((activity) => {
       const createdDay = activity.createdAt.toISOString().split('T')[0];
       const start = createdDay > rangeStart ? createdDay : rangeStart;
-      for (let day = start; day <= rangeEnd; day = this.addDays(day, 1)) {
-        if (this.recurrenceEvaluator.shouldExecuteOnDate(activity, day)) {
-          activityIds.push(activity.id);
-          userIds.push(activity.assignedTo);
-          dates.push(day);
-        }
-      }
-    }
+      return this.buildDateRange(start, rangeEnd)
+        .filter((day) => this.recurrenceEvaluator.shouldExecuteOnDate(activity, day))
+        .map((day) => ({
+          activityId: activity.id,
+          userId: activity.assignedTo,
+          executionDate: day,
+        }));
+    });
 
-    if (activityIds.length === 0) {
+    if (occurrences.length === 0) {
       return 0;
     }
+
+    const activityIds = occurrences.map((o) => o.activityId);
+    const userIds = occurrences.map((o) => o.userId);
+    const dates = occurrences.map((o) => o.executionDate);
 
     const inserted = (await this.dataSource.query(
       `
@@ -315,6 +319,16 @@ export class ActivitiesService {
       [activityIds, userIds, dates],
     )) as unknown;
     return Array.isArray(inserted) ? inserted.length : 0;
+  }
+
+  private buildDateRange(startIso: string, endIso: string): string[] {
+    if (startIso > endIso) {
+      return [];
+    }
+    const startMs = Date.parse(`${startIso}T00:00:00Z`);
+    const endMs = Date.parse(`${endIso}T00:00:00Z`);
+    const totalDays = Math.round((endMs - startMs) / (1000 * 60 * 60 * 24)) + 1;
+    return Array.from({ length: totalDays }, (_, offset) => this.addDays(startIso, offset));
   }
 
   private addDays(isoDate: string, days: number): string {
@@ -464,7 +478,7 @@ export class ActivitiesService {
     beneficiaryUserId: string,
     targetDate: string,
   ): Promise<ActivityLog> {
-    let log = await manager
+    const existingLog = await manager
       .createQueryBuilder(ActivityLog, 'log')
       .setLock('pessimistic_write')
       .where('log.activity_id = :activityId AND log.execution_date = :targetDate', {
@@ -473,18 +487,18 @@ export class ActivitiesService {
       })
       .getOne();
 
-    if (!log) {
-      log = manager.create(ActivityLog, {
-        activityId,
-        userId: beneficiaryUserId,
-        executionDate: targetDate,
-        status: LogStatus.PENDING,
-        xpEarned: 0,
-      });
-      log = await manager.save(ActivityLog, log);
+    if (existingLog) {
+      return existingLog;
     }
 
-    return log;
+    const createdLog = manager.create(ActivityLog, {
+      activityId,
+      userId: beneficiaryUserId,
+      executionDate: targetDate,
+      status: LogStatus.PENDING,
+      xpEarned: 0,
+    });
+    return manager.save(ActivityLog, createdLog);
   }
 
   private async lockUserRecord(manager: EntityManager, userId: string): Promise<User> {

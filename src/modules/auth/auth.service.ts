@@ -22,22 +22,7 @@ export class AuthService {
   }
 
   async login(input: LoginDto | AuthenticatedUserResponse): Promise<AuthResponse> {
-    let user: AuthenticatedUserResponse;
-
-    if ('password' in input) {
-      const validatedUser = await this.usersService.validateCredentials(
-        input.email,
-        input.password,
-      );
-
-      if (!validatedUser) {
-        throw new UnauthorizedException('Invalid credentials');
-      }
-
-      user = validatedUser;
-    } else {
-      user = input;
-    }
+    const user = await this.resolveUser(input);
 
     const payload: JwtPayload = {
       sub: user.id,
@@ -63,6 +48,25 @@ export class AuthService {
         currentStreak: user.currentStreak,
       },
     };
+  }
+
+  private async resolveUser(
+    input: LoginDto | AuthenticatedUserResponse,
+  ): Promise<AuthenticatedUserResponse> {
+    if (!('password' in input)) {
+      return input;
+    }
+
+    const validatedUser = await this.usersService.validateCredentials(
+      input.email,
+      input.password,
+    );
+
+    if (!validatedUser) {
+      throw new UnauthorizedException('Invalid credentials');
+    }
+
+    return validatedUser;
   }
 }
 
