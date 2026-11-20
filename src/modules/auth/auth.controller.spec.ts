@@ -31,7 +31,6 @@ describe('AuthController', () => {
         },
       ],
     })
-      // El límite de intentos se prueba aparte (auth-throttling.spec.ts).
       .overrideGuard(ThrottlerGuard)
       .useValue({ canActivate: () => true })
       .compile();

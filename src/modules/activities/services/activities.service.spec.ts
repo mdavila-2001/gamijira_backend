@@ -253,7 +253,6 @@ describe('ActivitiesService', () => {
 
   describe('completeActivity (ACID Transaction)', () => {
     it('should throw ConflictException if the activity is already COMPLETED for the target date', async () => {
-      // Given: Un log que ya tiene status = COMPLETED para hoy
       const activityId = 'act-1';
       const dto: CompleteActivityDto = { executionDate: '2026-11-02' };
 
@@ -294,7 +293,6 @@ describe('ActivitiesService', () => {
 
       dataSource.transaction.mockImplementation(async (cb) => cb(mockManager));
 
-      // When & Then: La transacción aborta y lanza ConflictException
       await expect(
         service.completeActivity(projectId, activityId, assignedUserId, dto),
       ).rejects.toThrow(
@@ -310,7 +308,7 @@ describe('ActivitiesService', () => {
       const mockActivity: Activity = {
         id: activityId,
         projectId,
-        assignedTo: assignedUserId, // Asignado a otro usuario
+        assignedTo: assignedUserId,
         title: 'Assigned Task',
         description: null,
         activityType: ActivityType.ONCE,
@@ -326,7 +324,7 @@ describe('ActivitiesService', () => {
         id: 'pm-1',
         projectId,
         userId: otherUser,
-        role: ProjectRole.MEMBER, // Es MEMBER, no OWNER
+        role: ProjectRole.MEMBER,
         joinedAt: new Date(),
       };
 
@@ -348,7 +346,6 @@ describe('ActivitiesService', () => {
     });
 
     it('should rollback transaction if user persistence fails', async () => {
-      // Given: Log en PENDING, pero el guardado del usuario falla
       const activityId = 'act-1';
       const dto: CompleteActivityDto = { executionDate: '2026-11-02' };
 
@@ -417,7 +414,6 @@ describe('ActivitiesService', () => {
 
       dataSource.transaction.mockImplementation(async (cb) => cb(mockManager));
 
-      // When & Then: La transacción falla con la excepción del guardado de usuario
       await expect(
         service.completeActivity(projectId, activityId, assignedUserId, dto),
       ).rejects.toThrow('Database disk error when saving user');
@@ -466,7 +462,7 @@ describe('ActivitiesService', () => {
         totalXp: 90,
         currentLevel: 1,
         currentStreak: 1,
-        lastCompletedDate: '2026-11-01', // Ayer
+        lastCompletedDate: '2026-11-01',
         isActive: true,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -498,11 +494,6 @@ describe('ActivitiesService', () => {
         dto,
       );
 
-      // Streak incremented from 1 to 2
-      // Multiplier = 1 + 2 * 0.05 = 1.10
-      // Earned XP = floor(100 * 1.10) = 110
-      // Total XP = 90 + 110 = 200
-      // Level = floor(0.1 * sqrt(200)) + 1 = 2 (Level up!)
       expect(result).toMatchObject({
         logId: 'log-1',
         activityId,

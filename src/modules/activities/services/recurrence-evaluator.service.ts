@@ -14,11 +14,6 @@ const PATTERN_MATCHERS: Record<RecurrenceFrequency, PatternMatcher> = {
 
 @Injectable()
 export class RecurrenceEvaluatorService {
-  /**
-   * Determina si una actividad debe ejecutarse en una fecha determinada.
-   * @param activity Entidad de actividad evaluada.
-   * @param targetDate Fecha objetivo normalizada (YYYY-MM-DD).
-   */
   public shouldExecuteOnDate(activity: Activity, targetDate: string): boolean {
     if (!activity.isActive) {
       return false;

@@ -21,15 +21,11 @@ export class ReportsService {
     private readonly activitiesService: ActivitiesService,
   ) {}
 
-  /** Rellena los logs de días que nadie abrió, para que cuenten como programados. */
   private async syncLogs(projectId: string, from?: string, to?: string): Promise<void> {
     const today = this.activitiesService.getTodayIsoString();
     await this.activitiesService.ensureLogsForRange(projectId, from ?? '0000-01-01', to ?? today);
   }
 
-  /**
-   * Resumen general cuantitativo del proyecto (KPIs y Gráfica de Dona).
-   */
   public async getProjectSummary(projectId: string): Promise<ProjectSummaryResponseDto> {
     await this.syncLogs(projectId);
     const rawResult = (await this.dataSource.query(
@@ -38,8 +34,6 @@ export class ReportsService {
         COUNT(DISTINCT a.id)::int AS "totalActivities",
         COUNT(DISTINCT CASE WHEN l.status = 'COMPLETED' THEN l.id END)::int AS "completedTasks",
         COUNT(DISTINCT CASE WHEN l.status = 'PENDING' THEN l.id END)::int AS "pendingTasks",
-        -- "en progreso" agrupa también las tareas en revisión: son trabajo en curso y
-        -- así completadas + pendientes + en progreso suman siempre lo programado.
         COUNT(DISTINCT CASE WHEN l.status IN ('IN_PROGRESS', 'IN_REVIEW') THEN l.id END)::int AS "inProgressTasks",
         COALESCE(SUM(l.xp_earned), 0)::int AS "totalXpGenerated",
         (
@@ -79,10 +73,6 @@ export class ReportsService {
     };
   }
 
-  /**
-   * Tendencias temporales de avance continuo (Gráfica de Líneas / Área).
-   * Genera series de fechas ininterrumpidas mediante generate_series.
-   */
   public async getProjectTrends(
     projectId: string,
     query: DateRangeQueryDto,
@@ -125,9 +115,6 @@ export class ReportsService {
     };
   }
 
-  /**
-   * Desglose de aporte y cumplimiento por cada colaborador del proyecto (Gráfica de Barras).
-   */
   public async getMemberContributions(projectId: string): Promise<MemberContributionDto[]> {
     await this.syncLogs(projectId);
     const rawRows = (await this.dataSource.query(
@@ -142,8 +129,6 @@ export class ReportsService {
       FROM project_members pm
       INNER JOIN users u ON u.id = pm.user_id
       LEFT JOIN (
-        -- Una fila por ocurrencia (log). Se atribuye a quien la completó o,
-        -- si sigue pendiente, a quien tiene la actividad asignada.
         SELECT
           COALESCE(l.user_id, a.assigned_to) AS user_id,
           COUNT(*) AS assigned,
@@ -177,10 +162,6 @@ export class ReportsService {
     });
   }
 
-  /**
-   * Avance de cada actividad: ocurrencias programadas vs. completadas (Gráfica de barras apiladas).
-   * Las actividades sin ocurrencias aún (p. ej. única con fecha futura) devuelven 0 programadas.
-   */
   public async getActivityProgress(projectId: string): Promise<ActivityProgressDto[]> {
     await this.syncLogs(projectId);
     const rawRows = (await this.dataSource.query(

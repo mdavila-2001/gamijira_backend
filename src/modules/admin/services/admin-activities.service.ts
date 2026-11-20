@@ -29,10 +29,7 @@ export class AdminActivitiesService {
     return rows.map((row) => ({ ...row, xpReward: Number(row.xpReward) }));
   }
 
-  /** Cambia el XP base de una actividad. Lo ya ganado en logs completados no se modifica. */
   async updateXp(activityId: string, xpReward: number): Promise<AdminActivityItem> {
-    // Nota: con TypeORM, `UPDATE ... RETURNING` vía query() devuelve [filas, cantidad], por eso
-    // se comprueba la existencia antes y se vuelve a leer después.
     const existing = (await this.dataSource.query(
       `SELECT id FROM activities WHERE id = $1 AND is_active = TRUE;`,
       [activityId],

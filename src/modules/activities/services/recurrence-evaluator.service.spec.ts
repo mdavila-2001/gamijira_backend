@@ -31,13 +31,11 @@ describe('RecurrenceEvaluatorService', () => {
 
   describe('shouldExecuteOnDate with DAILY recurrence', () => {
     it('should return true for both Monday and Sunday when recurrence is DAILY', () => {
-      // Given: Una actividad con activityType = RECURRING y recurrencePattern = { freq: DAILY }
       const activity = createMockActivity({
         activityType: ActivityType.RECURRING,
         recurrencePattern: { freq: RecurrenceFrequency.DAILY },
       });
 
-      // When & Then: Se evalúa para lunes (2026-11-02) y domingo (2026-11-08)
       expect(evaluator.shouldExecuteOnDate(activity, '2026-11-02')).toBe(true);
       expect(evaluator.shouldExecuteOnDate(activity, '2026-11-08')).toBe(true);
     });
@@ -45,22 +43,19 @@ describe('RecurrenceEvaluatorService', () => {
 
   describe('shouldExecuteOnDate with WEEKDAYS recurrence', () => {
     it('should return true for Friday and false for Saturday when recurrence is WEEKDAYS', () => {
-      // Given: Una actividad configurada con freq = WEEKDAYS
       const activity = createMockActivity({
         activityType: ActivityType.RECURRING,
         recurrencePattern: { freq: RecurrenceFrequency.WEEKDAYS },
       });
 
-      // When & Then: Viernes 2026-11-06 (habil) vs Sabado 2026-11-07 (fin de semana)
       expect(evaluator.shouldExecuteOnDate(activity, '2026-11-06')).toBe(true);
       expect(evaluator.shouldExecuteOnDate(activity, '2026-11-07')).toBe(false);
-      expect(evaluator.shouldExecuteOnDate(activity, '2026-11-08')).toBe(false); // Domingo
+      expect(evaluator.shouldExecuteOnDate(activity, '2026-11-08')).toBe(false);
     });
   });
 
   describe('shouldExecuteOnDate with WEEKLY recurrence', () => {
     it('should return true for Monday and false for Tuesday when days = [1, 3]', () => {
-      // Given: Una actividad configurada con days = [1, 3] (Lunes y Miercoles)
       const activity = createMockActivity({
         activityType: ActivityType.RECURRING,
         recurrencePattern: {
@@ -69,10 +64,9 @@ describe('RecurrenceEvaluatorService', () => {
         },
       });
 
-      // When & Then: Lunes 2026-11-02 (dia 1) y Martes 2026-11-03 (dia 2)
       expect(evaluator.shouldExecuteOnDate(activity, '2026-11-02')).toBe(true);
       expect(evaluator.shouldExecuteOnDate(activity, '2026-11-03')).toBe(false);
-      expect(evaluator.shouldExecuteOnDate(activity, '2026-11-04')).toBe(true); // Miercoles (dia 3)
+      expect(evaluator.shouldExecuteOnDate(activity, '2026-11-04')).toBe(true);
     });
 
     it('should return false if days array is missing or empty', () => {

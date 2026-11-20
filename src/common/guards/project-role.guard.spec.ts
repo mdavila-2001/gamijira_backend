@@ -106,7 +106,6 @@ describe('ProjectRoleGuard', () => {
   });
 
   it('should throw ForbiddenException when user role is not in the required roles', async () => {
-    // Given: Un usuario con rol ProjectRole.MEMBER
     reflector.getAllAndOverride.mockReturnValue([ProjectRole.OWNER]);
     dataSource.query.mockResolvedValue([{ role: ProjectRole.MEMBER }]);
 
@@ -115,7 +114,6 @@ describe('ProjectRoleGuard', () => {
       { id: validProjectId },
     );
 
-    // When & Then: El guard comprueba que MEMBER no está en [OWNER] y lanza ForbiddenException
     await expect(guard.canActivate(context)).rejects.toThrow(
       new ForbiddenException(PROJECT_MESSAGES.INSUFFICIENT_PROJECT_PERMISSIONS),
     );

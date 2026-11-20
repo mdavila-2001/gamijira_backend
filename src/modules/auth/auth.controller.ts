@@ -19,7 +19,6 @@ import { AuthResponse } from './interfaces/auth-response.interface.js';
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  // El registro no lleva contraseña que adivinar: solo cuenta el límite por IP.
   @SkipThrottle({ account: true })
   @Public()
   @Post('register')

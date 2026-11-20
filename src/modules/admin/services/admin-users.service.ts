@@ -46,7 +46,6 @@ export class AdminUsersService {
     return rows.map((row) => this.normalize(row));
   }
 
-  /** Suma o resta XP a un usuario (el XP nunca baja de 0), recalcula su nivel y deja registro. */
   async adjustXp(
     adminId: string,
     userId: string,
@@ -93,8 +92,6 @@ export class AdminUsersService {
       throw new ForbiddenException(ADMIN_MESSAGES.CANNOT_CHANGE_OWN_ROLE);
     }
 
-    // Nota: con TypeORM, `UPDATE ... RETURNING` vía query() devuelve [filas, cantidad] y no solo
-    // las filas, por eso se comprueba antes y se vuelve a leer después.
     const existing = (await this.dataSource.query(`SELECT id FROM users WHERE id = $1;`, [
       userId,
     ])) as { id: string }[];

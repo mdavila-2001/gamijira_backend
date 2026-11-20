@@ -28,7 +28,6 @@ import { AdminActivitiesService } from './services/admin-activities.service.js';
 import { AdminStatsService } from './services/admin-stats.service.js';
 import { AdminUsersService } from './services/admin-users.service.js';
 
-/** Rutas de administración de la gamificación. Todas exigen rol SUPER_ADMIN vigente. */
 @Controller('admin')
 @UseGuards(SuperAdminGuard)
 export class AdminController {

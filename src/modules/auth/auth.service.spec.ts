@@ -51,7 +51,6 @@ describe('AuthService', () => {
 
   describe('register', () => {
     it('should successfully register a user with 4 name fields', async () => {
-      // Given: Un RegisterDto válido con 4 campos de nombre
       const registerDto: RegisterDto = {
         email: 'danny@test.com',
         username: 'dannydav',
@@ -78,10 +77,8 @@ describe('AuthService', () => {
 
       usersService.create.mockResolvedValue(createdUser);
 
-      // When: Se invoca authService.register(dto)
       const result = await authService.register(registerDto);
 
-      // Then: Se retorna el usuario registrado sin el campo password_hash
       expect(usersService.create).toHaveBeenCalledWith(registerDto);
       expect(result).toEqual(createdUser);
       expect(result).not.toHaveProperty('password_hash');
@@ -91,16 +88,13 @@ describe('AuthService', () => {
 
   describe('login', () => {
     it('should throw UnauthorizedException when credentials are invalid', async () => {
-      // Given: Un LoginDto con contraseña incorrecta
       const loginDto: LoginDto = {
         email: 'user@test.com',
         password: 'WrongPassword!',
       };
 
-      // When: La consulta SQL devuelve 0 registros (no hay coincidencia criptográfica)
       usersService.validateCredentials.mockResolvedValue(null);
 
-      // Then: El servicio lanza inmediatamente UnauthorizedException('Invalid credentials')
       await expect(authService.login(loginDto)).rejects.toThrow(
         new UnauthorizedException('Invalid credentials'),
       );
@@ -112,7 +106,6 @@ describe('AuthService', () => {
     });
 
     it('should emit a signed accessToken containing sub, email and systemRole in payload when passing LoginDto', async () => {
-      // Given: Un usuario autenticado correctamente via LoginDto
       const loginDto: LoginDto = {
         email: 'user@test.com',
         password: 'ValidPassword123!',
@@ -136,10 +129,8 @@ describe('AuthService', () => {
       usersService.validateCredentials.mockResolvedValue(authenticatedUser);
       jwtService.signAsync.mockResolvedValue('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.signed-token');
 
-      // When: Se ejecuta authService.login(loginDto)
       const result = await authService.login(loginDto);
 
-      // Then: Se emite un accessToken firmado con sub, email y systemRole
       const expectedPayload: JwtPayload = {
         sub: '123e4567-e89b-12d3-a456-426614174000',
         email: 'user@test.com',
@@ -168,7 +159,6 @@ describe('AuthService', () => {
     });
 
     it('should generate signed JWT directly when passing an already authenticated user object', async () => {
-      // Given: Un usuario autenticado correctamente
       const authenticatedUser: AuthenticatedUserResponse = {
         id: '123e4567-e89b-12d3-a456-426614174000',
         email: 'user@test.com',
@@ -186,10 +176,8 @@ describe('AuthService', () => {
 
       jwtService.signAsync.mockResolvedValue('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.token-direct');
 
-      // When: Se ejecuta authService.login(user)
       const result = await authService.login(authenticatedUser);
 
-      // Then: Se emite un accessToken firmado con sub, email y systemRole
       expect(jwtService.signAsync).toHaveBeenCalledWith({
         sub: authenticatedUser.id,
         email: authenticatedUser.email,

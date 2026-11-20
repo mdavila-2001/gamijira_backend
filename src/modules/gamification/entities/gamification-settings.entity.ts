@@ -1,6 +1,5 @@
 import { Column, Entity, PrimaryColumn, UpdateDateColumn } from 'typeorm';
 
-/** Tabla de una sola fila (id = 1) con las reglas de gamificación vigentes. */
 @Entity({ name: 'gamification_settings' })
 export class GamificationSettingsRecord {
   @PrimaryColumn({ type: 'int' })

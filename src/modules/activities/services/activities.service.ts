@@ -46,7 +46,6 @@ interface RawTodayActivityRow {
   completedAt: Date | null;
 }
 
-/** Máximo de días hacia atrás para los que se generan logs de forma retroactiva. */
 const MAX_BACKFILL_DAYS = 90;
 
 @Injectable()
@@ -74,7 +73,6 @@ export class ActivitiesService {
       dto.recurrencePattern?.freq === RecurrenceFrequency.WEEKLY &&
       !dto.recurrencePattern.days?.length
     ) {
-      // Sin días una actividad semanal nunca se programaría.
       throw new BadRequestException(ACTIVITY_MESSAGES.WEEKLY_DAYS_REQUIRED);
     }
 
@@ -172,7 +170,6 @@ export class ActivitiesService {
       applicableActivities.map((act) =>
         this.idempotentInsertActivityLog(
           act.id,
-          // Sin responsable: el log queda sin usuario hasta que alguien la complete.
           act.assignedTo,
           targetDateStr,
         ),
@@ -231,9 +228,6 @@ export class ActivitiesService {
     }));
   }
 
-  /**
-   * Lista todas las actividades activas del proyecto con su programación.
-   */
   async listProjectActivities(projectId: string): Promise<ProjectActivityItem[]> {
     const rows = (await this.dataSource.query(
       `
@@ -259,19 +253,10 @@ export class ActivitiesService {
     return rows.map((row) => ({ ...row, xpReward: Number(row.xpReward) }));
   }
 
-  /**
-   * Genera los logs PENDING de las ocurrencias esperadas entre `from` y `to`
-   * (fechas UTC YYYY-MM-DD), sin pasar de hoy, ni de MAX_BACKFILL_DAYS atrás,
-   * ni antes de la creación de cada actividad. Es idempotente.
-   */
   async ensureLogsForRange(projectId: string, from: string, to: string): Promise<void> {
     await this.ensureLogsForProjects([projectId], from, to);
   }
 
-  /**
-   * Igual que `ensureLogsForRange` pero para varios proyectos en una sola
-   * consulta de inserción. Devuelve cuántos logs nuevos creó (0 si ya estaban).
-   */
   async ensureLogsForProjects(projectIds: string[], from: string, to: string): Promise<number> {
     if (projectIds.length === 0) {
       return 0;
@@ -410,10 +395,6 @@ export class ActivitiesService {
     });
   }
 
-  /**
-   * Mueve la ocurrencia de una actividad entre PENDING, IN_PROGRESS e IN_REVIEW.
-   * COMPLETED solo se alcanza por completeActivity (otorga XP) y no se puede revertir.
-   */
   public async updateActivityStatus(
     projectId: string,
     activityId: string,

@@ -83,7 +83,7 @@ describe('Límite de intentos de /auth', () => {
     const b = await http.post('/auth/login').send(credentials('b@t.local'));
 
     expect(a.status).toBe(429);
-    expect(b.status).toBe(401); // llega a validar credenciales: no está bloqueada
+    expect(b.status).toBe(401);
   });
 
   it('limita por IP el barrido de muchas cuentas distintas', async () => {

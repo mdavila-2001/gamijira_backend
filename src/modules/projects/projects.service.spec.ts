@@ -68,7 +68,6 @@ describe('ProjectsService', () => {
 
   describe('createProject', () => {
     it('should atomically create a project with OWNER membership on transaction commit', async () => {
-      // Given: Un usuario autenticado con ID usr-10 y un DTO válido
       const userId = '123e4567-e89b-12d3-a456-426614174000';
       const dto: CreateProjectDto = {
         name: 'Plataforma Gamificada',
@@ -108,10 +107,8 @@ describe('ProjectsService', () => {
 
       dataSource.transaction.mockImplementation(async (callback) => callback(mockManager));
 
-      // When: Se ejecuta projectsService.createProject
       const result = await service.createProject(userId, dto);
 
-      // Then: Se confirma la ejecución de creación de proyecto y miembro OWNER
       expect(dataSource.transaction).toHaveBeenCalledTimes(1);
       expect(createMock).toHaveBeenCalledWith(Project, {
         name: dto.name,
@@ -128,7 +125,6 @@ describe('ProjectsService', () => {
     });
 
     it('should rollback transaction when project member insertion fails', async () => {
-      // Given: Inserción de proyecto exitosa, pero error al insertar miembro
       const userId = '123e4567-e89b-12d3-a456-426614174000';
       const dto: CreateProjectDto = { name: 'Failing Project' };
 
@@ -155,7 +151,6 @@ describe('ProjectsService', () => {
 
       dataSource.transaction.mockImplementation(async (callback) => callback(mockManager));
 
-      // When & Then: La transacción arroja error y no finaliza
       await expect(service.createProject(userId, dto)).rejects.toThrow(
         'Database disk error during member insert',
       );
@@ -311,7 +306,6 @@ describe('ProjectsService', () => {
     });
 
     it('should catch PostgreSQL unique violation 23505 and throw ConflictException', async () => {
-      // Given: Un usuario que ya pertenece al proyecto
       repository.checkUserExists.mockResolvedValue(true);
       const postgresDuplicateError = {
         code: '23505',
@@ -319,7 +313,6 @@ describe('ProjectsService', () => {
       };
       repository.addMember.mockRejectedValue(postgresDuplicateError);
 
-      // When & Then: Lanza ConflictException
       await expect(service.addMember('proj-1', { userId: 'user-2' })).rejects.toThrow(
         new ConflictException(PROJECT_MESSAGES.USER_ALREADY_MEMBER),
       );
@@ -336,13 +329,11 @@ describe('ProjectsService', () => {
     });
 
     it('should throw BadRequestException if attempting to remove OWNER', async () => {
-      // Given: Una membresía con rol OWNER
       repository.findMemberRecord.mockResolvedValue({
         id: 'm1',
         role: ProjectRole.OWNER,
       });
 
-      // When & Then: Lanza BadRequestException
       await expect(service.removeMember('proj-1', 'owner-user')).rejects.toThrow(
         new BadRequestException(PROJECT_MESSAGES.CANNOT_REMOVE_OWNER),
       );

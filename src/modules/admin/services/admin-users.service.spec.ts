@@ -62,14 +62,13 @@ describe('AdminUsersService', () => {
   describe('adjustXp', () => {
     it('adds XP, recalculates the level and records who did it', async () => {
       manager.query
-        .mockResolvedValueOnce([{ total_xp: 50 }]) // SELECT ... FOR UPDATE
-        .mockResolvedValueOnce(undefined) // UPDATE users
-        .mockResolvedValueOnce(undefined) // INSERT xp_adjustments
-        .mockResolvedValueOnce([userRow]); // SELECT user
+        .mockResolvedValueOnce([{ total_xp: 50 }])
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce([userRow]);
 
       const result = await service.adjustXp('admin-1', 'u1', 100, 'Bono por entrega');
 
-      // 150 XP => nivel floor(0.1 * sqrt(150)) + 1 = 2
       expect(manager.query).toHaveBeenNthCalledWith(2, expect.stringContaining('UPDATE users'), [
         'u1',
         150,
@@ -128,8 +127,8 @@ describe('AdminUsersService', () => {
 
     it('updates the role of another user and returns the fresh row', async () => {
       dataSource.query
-        .mockResolvedValueOnce([{ id: 'u1' }]) // existe
-        .mockResolvedValueOnce([[], 1]) // UPDATE: TypeORM devuelve [filas, cantidad]
+        .mockResolvedValueOnce([{ id: 'u1' }])
+        .mockResolvedValueOnce([[], 1])
         .mockResolvedValueOnce([{ ...userRow, systemRole: SystemRole.SUPER_ADMIN }]);
 
       const result = await service.updateRole('admin-1', 'u1', SystemRole.SUPER_ADMIN);

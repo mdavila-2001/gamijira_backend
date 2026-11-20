@@ -1,12 +1,8 @@
-// Borra los datos creados por las pruebas end to end (frontend: yarn e2e).
-// Solo toca usuarios con correo e2e_*@test.local, los proyectos de los que son
-// dueños y lo que cuelga de ellos. Uso: node scripts/cleanup-e2e.mjs [--dry-run]
 import pg from 'pg';
 
 try {
   process.loadEnvFile?.();
 } catch {
-  // sin .env: se usan las variables del entorno
 }
 
 const dryRun = process.argv.includes('--dry-run');

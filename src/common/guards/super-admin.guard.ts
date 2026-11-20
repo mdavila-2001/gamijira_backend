@@ -7,10 +7,6 @@ interface AuthenticatedRequest {
   user?: { userId?: string };
 }
 
-/**
- * Exige rol SUPER_ADMIN leyendo el rol vigente en la base de datos (no el del token),
- * así quitar o dar el rol surte efecto de inmediato en las rutas de administración.
- */
 @Injectable()
 export class SuperAdminGuard implements CanActivate {
   constructor(private readonly dataSource: DataSource) {}

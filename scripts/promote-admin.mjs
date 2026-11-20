@@ -1,12 +1,8 @@
-// Promueve a SUPER_ADMIN a un usuario ya registrado.
-// Uso: node scripts/promote-admin.mjs correo@ejemplo.com
-// Lee la conexión de .env (DATABASE_URL o DB_*), igual que el backend.
 import pg from 'pg';
 
 try {
   process.loadEnvFile?.();
 } catch {
-  // sin .env: se usan las variables del entorno
 }
 
 const email = process.argv[2]?.trim().toLowerCase();

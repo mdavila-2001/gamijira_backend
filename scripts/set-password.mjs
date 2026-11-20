@@ -1,14 +1,9 @@
-// Cambia la contraseña de un usuario existente.
-// Uso: node scripts/set-password.mjs correo@ejemplo.com [nuevaContraseña]
-// Sin contraseña, genera una aleatoria y la imprime una sola vez.
-// El hash lo calcula Postgres (pgcrypto), igual que en el registro.
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 
 try {
   process.loadEnvFile?.();
 } catch {
-  // sin .env: se usan las variables del entorno
 }
 
 const email = process.argv[2]?.trim().toLowerCase();

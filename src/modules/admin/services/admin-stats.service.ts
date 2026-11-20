@@ -35,7 +35,6 @@ interface CompletionAggregateRow {
 export class AdminStatsService {
   constructor(private readonly dataSource: DataSource) {}
 
-  /** Devuelve métricas globales de la plataforma para el panel de administración. */
   async getStats(): Promise<AdminStats> {
     const [userRows, projectRows, activityRows, completionRows, topUsersRows, topProjectsRows] =
       await Promise.all([

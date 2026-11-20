@@ -1,21 +1,8 @@
-// Carga datos de demostración para presentar la plataforma (feria / defensa).
-// Uso:  node scripts/seed-demo.mjs            (crea o recrea los datos demo)
-//       node scripts/seed-demo.mjs --remove   (borra los datos demo)
-//
-// - Solo toca usuarios con correo demo.*@gamijira.demo y sus proyectos; no
-//   borra nada más, y se puede ejecutar varias veces (idempotente).
-// - Requiere que las tablas existan: arranca el backend una vez (yarn start:dev).
-// - Lee la conexión de .env (DATABASE_URL o DB_*), igual que el backend.
-// - El historial son 14 días de actividad generados con una semilla fija, así
-//   que las gráficas salen siempre iguales. XP, nivel y racha de cada usuario
-//   se calculan con las mismas reglas que el backend (bono 5 % por día de
-//   racha hasta 10 días; nivel = floor(0,1 · √XP) + 1).
 import pg from 'pg';
 
 try {
   process.loadEnvFile?.();
 } catch {
-  // sin .env: se usan las variables del entorno
 }
 
 const PASSWORD = 'Demo1234!';
@@ -42,7 +29,6 @@ const client = new pg.Client(
       },
 );
 
-// ---------- fechas UTC (igual que el backend) ----------
 const iso = (d) => d.toISOString().split('T')[0];
 const today = iso(new Date());
 const addDays = (isoDate, n) => {
@@ -53,7 +39,6 @@ const addDays = (isoDate, n) => {
 const isoDow = (isoDate) => new Date(`${isoDate}T00:00:00Z`).getUTCDay() || 7;
 const daysBetween = (a, b) => Math.round((new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / 86_400_000);
 
-// ---------- aleatoriedad reproducible ----------
 let seed = 20260514;
 const random = () => {
   seed = (seed + 0x6d2b79f5) | 0;
@@ -62,7 +47,6 @@ const random = () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
-// ---------- datos de demostración ----------
 const USERS = [
   { key: 'admin', first: 'Admin', last: 'Gamijira', role: 'SUPER_ADMIN', reliability: 0 },
   { key: 'ana', first: 'Ana', last: 'Torres', role: 'USER', reliability: 0.92 },
@@ -127,7 +111,7 @@ async function seed_() {
     ids[u.key] = rows[0].id;
   }
 
-  const earned = new Map(); // key usuario -> [{ date, base }]
+  const earned = new Map();
   const addEarned = (key, date, base) => {
     if (!earned.has(key)) earned.set(key, []);
     earned.get(key).push({ date, base });
@@ -182,7 +166,6 @@ async function seed_() {
     }
   }
 
-  // XP, racha y nivel por usuario, con las mismas reglas que completeActivity
   const stats = new Map();
   for (const [key, items] of earned) {
     items.sort((x, y) => x.date.localeCompare(y.date));
@@ -203,7 +186,6 @@ async function seed_() {
     stats.set(key, { totalXp, streak, last, level: totalXp <= 0 ? 1 : Math.floor(0.1 * Math.sqrt(totalXp)) + 1 });
   }
 
-  // cada log completado recibe el XP calculado para (usuario, día, base)
   const queue = new Map();
   for (const [key, items] of earned) queue.set(key, [...items]);
 

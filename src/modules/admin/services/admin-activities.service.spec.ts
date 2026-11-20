@@ -35,8 +35,8 @@ describe('AdminActivitiesService', () => {
 
   it('updates the XP of an active activity', async () => {
     dataSource.query
-      .mockResolvedValueOnce([{ id: 'a1' }]) // existe y está activa
-      .mockResolvedValueOnce([[], 1]) // UPDATE: TypeORM devuelve [filas, cantidad]
+      .mockResolvedValueOnce([{ id: 'a1' }])
+      .mockResolvedValueOnce([[], 1])
       .mockResolvedValueOnce([{ ...row, xpReward: 200 }]);
 
     const result = await service.updateXp('a1', 200);

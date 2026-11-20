@@ -8,7 +8,6 @@ async function bootstrap(): Promise<void> {
   try {
     process.loadEnvFile?.();
   } catch {
-    // Archivo .env no encontrado o no requerido en producción
   }
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule);

@@ -6,7 +6,6 @@ import { AppService } from './app.service.js';
 export class AppController {
   constructor(private readonly appService: AppService) {}
 
-  /** Ruta pública: sirve como health check del despliegue. */
   @Public()
   @Get()
   getHello(): string {

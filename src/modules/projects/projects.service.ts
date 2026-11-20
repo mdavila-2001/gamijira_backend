@@ -66,9 +66,6 @@ export class ProjectsService {
       return projects;
     }
 
-    // El progreso de cada tarjeta cuenta logs: se rellenan los días que nadie
-    // abrió para que coincida con lo que muestran los reportes. Solo se vuelve
-    // a consultar si se creó algún log nuevo.
     const created = await this.activitiesService.ensureLogsForProjects(
       projects.map((p) => p.id),
       '0000-01-01',

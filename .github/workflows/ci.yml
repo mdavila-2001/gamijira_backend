@@ -15,7 +15,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Corepack primero: setup-node necesita Yarn disponible para cachear.
       - run: corepack enable
       - uses: actions/setup-node@v4
         with:
@@ -33,7 +32,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Se prueba también en la zona horaria de Bolivia: las fechas son UTC y no deben depender de ella.
         tz: [UTC, America/La_Paz]
     services:
       postgres:
@@ -48,7 +46,6 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      # Base desechable: la prueba borra y recrea el esquema.
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
       TZ: ${{ matrix.tz }}
     steps:

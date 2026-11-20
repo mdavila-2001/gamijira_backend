@@ -15,7 +15,6 @@ interface SettingsRow {
 export class GamificationSettingsService {
   constructor(private readonly dataSource: DataSource) {}
 
-  /** Devuelve las reglas vigentes; si aún no existen, crea la fila con los valores originales. */
   async get(): Promise<GamificationSettings> {
     const existing = await this.select();
     if (existing.length > 0) {
@@ -39,10 +38,6 @@ export class GamificationSettingsService {
     return this.map(created);
   }
 
-  /**
-   * Guarda las nuevas reglas. Si cambia la curva de niveles, recalcula el nivel de todos
-   * los usuarios con su XP actual (el XP no se modifica).
-   */
   async update(settings: GamificationSettings, adminId: string): Promise<GamificationSettings> {
     const previous = await this.get();
 

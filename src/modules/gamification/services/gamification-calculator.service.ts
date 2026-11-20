@@ -7,9 +7,6 @@ import {
 
 @Injectable()
 export class GamificationCalculatorService {
-  /**
-   * Calcula la racha resultante evaluando la fecha de ejecución contra la última completada.
-   */
   public calculateStreak(
     lastCompletedDate: string | Date | null,
     executionDateStr: string,
@@ -39,9 +36,6 @@ export class GamificationCalculatorService {
     return 1;
   }
 
-  /**
-   * Calcula el multiplicador de racha (máximo +50% con 10 días).
-   */
   public calculateMultiplier(
     streak: number,
     settings: GamificationSettings = DEFAULT_GAMIFICATION_SETTINGS,
@@ -50,16 +44,10 @@ export class GamificationCalculatorService {
     return Number((1 + cappedStreak * settings.streakBonusPerDay).toFixed(2));
   }
 
-  /**
-   * Calcula el XP neto aplicando el multiplicador.
-   */
   public calculateEarnedXp(baseXp: number, multiplier: number): number {
     return Math.floor(baseXp * multiplier);
   }
 
-  /**
-   * Curva de nivel exponencial: Level = floor(0.1 * sqrt(XP)) + 1
-   */
   public calculateLevel(
     totalXp: number,
     settings: GamificationSettings = DEFAULT_GAMIFICATION_SETTINGS,
@@ -70,9 +58,6 @@ export class GamificationCalculatorService {
     return Math.floor(settings.levelFactor * Math.sqrt(totalXp)) + 1;
   }
 
-  /**
-   * Realiza el cálculo consolidado de progreso.
-   */
   public calculateGamificationProgress(
     lastCompletedDate: string | Date | null,
     executionDateStr: string,

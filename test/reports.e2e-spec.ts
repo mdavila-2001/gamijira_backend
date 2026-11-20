@@ -19,15 +19,6 @@ import { ProjectsService } from '../src/modules/projects/projects.service.js';
 import { ReportsService } from '../src/modules/reports/reports.service.js';
 import { User } from '../src/modules/users/entities/user.entity.js';
 
-/**
- * Pruebas de integración que ejecutan el SQL real contra Postgres.
- *
- * Requieren TEST_DATABASE_URL apuntando a una base DESECHABLE: el esquema se
- * borra y se recrea en cada ejecución. Sin esa variable, la suite se omite.
- *
- *   docker run --rm -d -p 5433:5432 -e POSTGRES_PASSWORD=test postgres:16-alpine
- *   TEST_DATABASE_URL=postgresql://postgres:test@localhost:5433/postgres yarn test:e2e
- */
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 
 describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
@@ -40,7 +31,6 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
   let beto: User;
   let caro: User;
 
-  // Fechas relativas a hoy (UTC): la suite no depende del día en que se ejecute.
   const utcDay = (offsetDays: number): string => {
     const d = new Date();
     d.setUTCDate(d.getUTCDate() + offsetDays);
@@ -155,7 +145,6 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
     expect(summary).toMatchObject({
       totalActivities: 2,
       completedTasks: 2,
-      // DAY_2 (sembrado) + la ocurrencia de hoy que genera el relleno de logs
       pendingTasks: 2,
       inProgressTasks: 0,
       totalXpGenerated: 150,
@@ -180,7 +169,6 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
     const daily = byTitle.get('Diaria sin asignar');
     expect(daily?.assignedToUsername).toBeNull();
     expect(daily?.completedCount).toBe(1);
-    // DAY_1 (completada) + DAY_2 (pendiente) + hoy (generada por el relleno)
     expect(daily).toMatchObject({ scheduledCount: 3, pendingCount: 2, completionPercentage: 33.33 });
     expect(daily?.totalXpEarned).toBe(50);
   });
@@ -324,7 +312,6 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
     expect(trends.series.map((p) => p.totalScheduledCount)).toEqual([1, 1, 1, 1]);
     expect(trends.series.every((p) => p.completedCount === 0)).toBe(true);
 
-    // idempotente: una segunda consulta no duplica logs
     await reports.getProjectTrends(project.id, { from: utcDay(-3), to: utcDay(0) });
     const rows = (await dataSource.query(
       `SELECT count(*)::int AS n FROM activity_logs WHERE activity_id = $1`,
@@ -415,7 +402,7 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
 
     it('la tarjeta del proyecto cuenta los días que nadie abrió, igual que el reporte', async () => {
       const pid = await projectWith('Tarjeta', [ana]);
-      await dailyCreatedDaysAgo(pid, 'Diaria vieja', 4); // hace 4 días .. hoy = 5 ocurrencias
+      await dailyCreatedDaysAgo(pid, 'Diaria vieja', 4);
       const projects = new ProjectsService(
         dataSource,
         new ProjectsRepository(dataSource),

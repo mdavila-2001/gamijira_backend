@@ -42,7 +42,6 @@ describe('UsersService', () => {
 
   describe('create', () => {
     it('should successfully register a user with 4 name fields and omit password_hash', async () => {
-      // Given: Un RegisterDto válido con 4 campos de nombre
       const createData: CreateUserData = {
         email: 'danny@test.com',
         username: 'dannydav',
@@ -69,10 +68,8 @@ describe('UsersService', () => {
 
       usersRepository.createUserWithPgcrypto.mockResolvedValue(mockDbRecord);
 
-      // When: Se invoca usersService.create(createData)
       const result = await usersService.create(createData);
 
-      // Then: El repositorio ejecuta la inserción y retorna el usuario registrado sin password_hash
       expect(usersRepository.createUserWithPgcrypto).toHaveBeenCalledWith(createData);
       expect(result).toEqual({
         id: '123e4567-e89b-12d3-a456-426614174000',
@@ -92,7 +89,6 @@ describe('UsersService', () => {
     });
 
     it('should throw ConflictException when PostgreSQL throws unique violation (23505)', async () => {
-      // Given: Un DTO con un email o username que ya existe
       const createData: CreateUserData = {
         email: 'duplicate@test.com',
         username: 'duplicate_user',
@@ -109,7 +105,6 @@ describe('UsersService', () => {
 
       usersRepository.createUserWithPgcrypto.mockRejectedValue(postgresDuplicateError);
 
-      // When & Then: El servicio intercepta el error 23505 y lanza ConflictException
       await expect(usersService.create(createData)).rejects.toThrow(
         new ConflictException('Email or username already exists'),
       );
