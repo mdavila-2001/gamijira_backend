@@ -12,6 +12,9 @@ import { Activity } from '../src/modules/activities/entities/activity.entity.js'
 import { ActivitiesService } from '../src/modules/activities/services/activities.service.js';
 import { RecurrenceEvaluatorService } from '../src/modules/activities/services/recurrence-evaluator.service.js';
 import { WalletService } from '../src/modules/economy/wallet.service.js';
+import { RewardClaim } from '../src/modules/rewards/entities/reward-claim.entity.js';
+import { remainingWeekDays, isoWeekRange } from '../src/modules/rewards/boss.rules.js';
+import { RewardsService } from '../src/modules/rewards/rewards.service.js';
 import { GamificationCalculatorService } from '../src/modules/gamification/services/gamification-calculator.service.js';
 import { GamificationSettingsRecord } from '../src/modules/gamification/entities/gamification-settings.entity.js';
 import { XpAdjustment } from '../src/modules/gamification/entities/xp-adjustment.entity.js';
@@ -30,6 +33,7 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
   let reports: ReportsService;
   let activities: ActivitiesService;
   let wallet: WalletService;
+  let rewards: RewardsService;
 
   let projectId: string;
   let ana: User;
@@ -68,6 +72,7 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
         GamificationSettingsRecord,
         XpAdjustment,
         CoinTransaction,
+        RewardClaim,
       ],
       synchronize: true,
       dropSchema: true,
@@ -84,6 +89,7 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       wallet,
     );
     reports = new ReportsService(dataSource, activities);
+    rewards = new RewardsService(dataSource, activities, new RecurrenceEvaluatorService(), wallet);
 
     ana = await createUser('ana');
     beto = await createUser('beto');
@@ -729,6 +735,168 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
         [10, 50],
         [40, 40],
       ]);
+    });
+  });
+
+  describe('Boss semanal y misiones diarias', () => {
+    const today = (): string => utcDay(0);
+    const count = async (sql: string, params: unknown[]): Promise<number> =>
+      Number(((await dataSource.query(sql, params)) as { c: number }[])[0].c);
+    const claimRows = (userId: string): Promise<number> =>
+      count(`SELECT COUNT(*)::int AS c FROM reward_claims WHERE user_id = $1`, [userId]);
+    const ledger = (userId: string, type: string): Promise<number> =>
+      count(`SELECT COUNT(*)::int AS c FROM coin_transactions WHERE user_id = $1 AND type = $2`, [userId, type]);
+    const balanceAndSum = async (userId: string): Promise<[number, number]> => {
+      const rows = (await dataSource.query(
+        `SELECT u.coin_balance::int AS b, COALESCE((SELECT SUM(amount) FROM coin_transactions WHERE user_id = u.id), 0)::int AS s FROM users u WHERE u.id = $1`,
+        [userId],
+      )) as { b: number; s: number }[];
+      return [rows[0].b, rows[0].s];
+    };
+
+    const setup = async (name: string, onceTasks: number) => {
+      const user = await createUser(name);
+      const project = await dataSource
+        .getRepository(Project)
+        .save({ name: `Boss ${name}`, description: null, ownerId: user.id });
+      await dataSource
+        .getRepository(ProjectMember)
+        .save({ projectId: project.id, userId: user.id, role: ProjectRole.OWNER });
+      const tasks: Activity[] = [];
+      for (let i = 0; i < onceTasks; i += 1) {
+        const task = await dataSource.getRepository(Activity).save({
+          projectId: project.id,
+          assignedTo: null,
+          title: `Tarea ${i}`,
+          activityType: ActivityType.ONCE,
+          dueDate: today(),
+          xpReward: 60,
+        });
+        // Más de 10 minutos de vida: si no, el anti-farming la completa sin pagar.
+        await dataSource.query(`UPDATE activities SET created_at = now() - interval '2 hours' WHERE id = $1`, [task.id]);
+        tasks.push(task);
+      }
+      return { user, project, tasks };
+    };
+
+    it('la vida máxima suma lo registrado y lo que aún falta de la semana', async () => {
+      const user = await createUser('bossrec');
+      const project = await dataSource
+        .getRepository(Project)
+        .save({ name: 'Boss recurrente', description: null, ownerId: user.id });
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: user.id, role: ProjectRole.OWNER });
+      await dataSource.getRepository(Activity).save({
+        projectId: project.id,
+        assignedTo: null,
+        title: 'Diaria',
+        activityType: ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY },
+        xpReward: 50,
+      });
+
+      const boss = await rewards.getBoss(project.id, user.id);
+
+      const week = isoWeekRange(today());
+      expect(boss.maxHp).toBe(1 + remainingWeekDays(today(), week.to).length);
+      expect(boss).toMatchObject({ hp: boss.maxHp, defeated: false, claimable: false, weekStart: week.from, weekEnd: week.to });
+    });
+
+    it('derrotar al Boss abre el cofre una sola vez y el libro cuadra', async () => {
+      const { user, project, tasks } = await setup('bossuno', 2);
+      expect((await rewards.getBoss(project.id, user.id)).hp).toBe(2);
+
+      for (const task of tasks) {
+        await activities.completeActivity(project.id, task.id, user.id, {});
+      }
+      const defeated = await rewards.getBoss(project.id, user.id);
+      expect(defeated).toMatchObject({ hp: 0, defeated: true, claimable: true });
+
+      const claim = await rewards.claimBoss(project.id, user.id);
+      expect(claim.coinsEarned).toBe(60);
+      await expect(rewards.claimBoss(project.id, user.id)).rejects.toMatchObject({ status: 409 });
+
+      expect(await claimRows(user.id)).toBe(1);
+      expect(await ledger(user.id, 'EARN_BOSS')).toBe(1);
+      const [balance, sum] = await balanceAndSum(user.id);
+      expect(balance).toBe(sum);
+      expect((await rewards.getBoss(project.id, user.id)).claimed).toBe(true);
+    });
+
+    it('dos cobros simultáneos del cofre: uno entra y el otro recibe 409', async () => {
+      const { user, project, tasks } = await setup('bossrace', 1);
+      await activities.completeActivity(project.id, tasks[0].id, user.id, {});
+
+      const attempts = await Promise.allSettled([
+        rewards.claimBoss(project.id, user.id),
+        rewards.claimBoss(project.id, user.id),
+      ]);
+
+      expect(attempts.filter((a) => a.status === 'fulfilled')).toHaveLength(1);
+      expect((attempts.find((a) => a.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ status: 409 });
+      expect(await claimRows(user.id)).toBe(1);
+      expect(await ledger(user.id, 'EARN_BOSS')).toBe(1);
+    });
+
+    it('quien no aportó nada no puede abrir el cofre aunque el Boss caiga', async () => {
+      const { user, project, tasks } = await setup('bossdueno', 1);
+      const idle = await createUser('bossocioso');
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: idle.id, role: ProjectRole.MEMBER });
+      await activities.completeActivity(project.id, tasks[0].id, user.id, {});
+
+      expect((await rewards.getBoss(project.id, idle.id)).claimable).toBe(false);
+      await expect(rewards.claimBoss(project.id, idle.id)).rejects.toMatchObject({ status: 409 });
+      expect(await claimRows(idle.id)).toBe(0);
+    });
+
+    it('un Boss sin derrotar no se puede cobrar', async () => {
+      const { user, project } = await setup('bossvivo', 1);
+      await expect(rewards.claimBoss(project.id, user.id)).rejects.toMatchObject({ status: 409 });
+      expect(await claimRows(user.id)).toBe(0);
+    });
+
+    it('misiones: progreso, cobro único, doble cobro simultáneo y misión sin cumplir', async () => {
+      const { user, project, tasks } = await setup('misiones', 1);
+      const before = await rewards.getQuests(user.id);
+      expect(before.every((q) => !q.done)).toBe(true);
+
+      await activities.completeActivity(project.id, tasks[0].id, user.id, {});
+      const after = await rewards.getQuests(user.id);
+      expect(after.find((q) => q.code === 'FIRST_TASK')).toMatchObject({ done: true, claimable: true });
+      expect(after.find((q) => q.code === 'THREE_TASKS')).toMatchObject({ done: false, current: 1 });
+
+      const attempts = await Promise.allSettled([
+        rewards.claimQuest(user.id, 'FIRST_TASK'),
+        rewards.claimQuest(user.id, 'FIRST_TASK'),
+      ]);
+      expect(attempts.filter((a) => a.status === 'fulfilled')).toHaveLength(1);
+      expect((attempts.find((a) => a.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ status: 409 });
+
+      await expect(rewards.claimQuest(user.id, 'THREE_TASKS')).rejects.toMatchObject({ status: 409 });
+      await expect(rewards.claimQuest(user.id, 'NOPE')).rejects.toMatchObject({ status: 404 });
+
+      expect(await claimRows(user.id)).toBe(1);
+      expect(await ledger(user.id, 'EARN_QUEST')).toBe(1);
+      const [balance, sum] = await balanceAndSum(user.id);
+      expect(balance).toBe(sum);
+      expect((await rewards.getQuests(user.id)).find((q) => q.code === 'FIRST_TASK')).toMatchObject({ claimed: true, claimable: false });
+    });
+
+    it('una tarea completada sin recompensa no cuenta para las misiones', async () => {
+      const user = await createUser('misionfalsa');
+      const project = await dataSource.getRepository(Project).save({ name: 'Recién creada', description: null, ownerId: user.id });
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: user.id, role: ProjectRole.OWNER });
+      const fresh = await dataSource.getRepository(Activity).save({
+        projectId: project.id,
+        assignedTo: null,
+        title: 'Recién creada',
+        activityType: ActivityType.ONCE,
+        dueDate: today(),
+        xpReward: 50,
+      });
+
+      await activities.completeActivity(project.id, fresh.id, user.id, {});
+
+      expect((await rewards.getQuests(user.id)).every((q) => !q.done)).toBe(true);
     });
   });
 });

@@ -9,6 +9,7 @@ import { AdminModule } from './modules/admin/admin.module.js';
 import { ActivitiesModule } from './modules/activities/activities.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { EconomyModule } from './modules/economy/economy.module.js';
+import { RewardsModule } from './modules/rewards/rewards.module.js';
 import { GamificationModule } from './modules/gamification/gamification.module.js';
 import { ProjectsModule } from './modules/projects/projects.module.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
@@ -25,6 +26,7 @@ import { UsersModule } from './modules/users/users.module.js';
     ActivitiesModule,
     GamificationModule,
     EconomyModule,
+    RewardsModule,
     ReportsModule,
     AdminModule,
   ],
