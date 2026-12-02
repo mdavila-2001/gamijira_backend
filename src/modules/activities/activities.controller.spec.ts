@@ -163,6 +163,7 @@ describe('ActivitiesController', () => {
         rewardWithheld: false,
         coinsEarned: 55,
         coinBalance: 55,
+        streakFreezeUsed: 0,
       };
 
       service.completeActivity.mockResolvedValue(mockResponse);

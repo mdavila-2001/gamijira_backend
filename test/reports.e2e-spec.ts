@@ -12,6 +12,9 @@ import { Activity } from '../src/modules/activities/entities/activity.entity.js'
 import { ActivitiesService } from '../src/modules/activities/services/activities.service.js';
 import { RecurrenceEvaluatorService } from '../src/modules/activities/services/recurrence-evaluator.service.js';
 import { WalletService } from '../src/modules/economy/wallet.service.js';
+import { ShopItem } from '../src/modules/shop/entities/shop-item.entity.js';
+import { UserInventory } from '../src/modules/shop/entities/user-inventory.entity.js';
+import { ShopService } from '../src/modules/shop/shop.service.js';
 import { RewardClaim } from '../src/modules/rewards/entities/reward-claim.entity.js';
 import { remainingWeekDays, isoWeekRange } from '../src/modules/rewards/boss.rules.js';
 import { RewardsService } from '../src/modules/rewards/rewards.service.js';
@@ -34,6 +37,7 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
   let activities: ActivitiesService;
   let wallet: WalletService;
   let rewards: RewardsService;
+  let shop: ShopService;
 
   let projectId: string;
   let ana: User;
@@ -73,6 +77,8 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
         XpAdjustment,
         CoinTransaction,
         RewardClaim,
+        ShopItem,
+        UserInventory,
       ],
       synchronize: true,
       dropSchema: true,
@@ -89,6 +95,8 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       wallet,
     );
     reports = new ReportsService(dataSource, activities);
+    shop = new ShopService(dataSource, wallet);
+    await shop.seedCatalog();
     rewards = new RewardsService(dataSource, activities, new RecurrenceEvaluatorService(), wallet);
 
     ana = await createUser('ana');
@@ -897,6 +905,173 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       await activities.completeActivity(project.id, fresh.id, user.id, {});
 
       expect((await rewards.getQuests(user.id)).every((q) => !q.done)).toBe(true);
+    });
+  });
+
+  describe('Tienda: compras, inventario y congelador de racha', () => {
+    const itemByCode = async (code: string): Promise<ShopItem> =>
+      dataSource.getRepository(ShopItem).findOneByOrFail({ code });
+    const fund = async (userId: string, amount: number): Promise<void> => {
+      await dataSource.transaction((m) => wallet.credit(m, userId, amount, CoinTransactionType.ADMIN_ADJUST, null));
+    };
+    const setLevel = (userId: string, level: number): Promise<unknown> =>
+      dataSource.query(`UPDATE users SET current_level = $2 WHERE id = $1`, [userId, level]);
+    const sums = async (userId: string): Promise<[number, number]> => {
+      const r = (await dataSource.query(
+        `SELECT u.coin_balance::int AS b, COALESCE((SELECT SUM(amount) FROM coin_transactions WHERE user_id = u.id), 0)::int AS s FROM users u WHERE u.id = $1`,
+        [userId],
+      )) as { b: number; s: number }[];
+      return [r[0].b, r[0].s];
+    };
+
+    it('el catálogo se carga una sola vez aunque se repita (idempotente)', async () => {
+      const before = await dataSource.getRepository(ShopItem).count();
+      await shop.seedCatalog();
+      await shop.seedCatalog();
+      expect(await dataSource.getRepository(ShopItem).count()).toBe(before);
+      expect(before).toBeGreaterThanOrEqual(9);
+    });
+
+    it('comprar descuenta, deja el movimiento SPEND_SHOP con el id del artículo y el libro cuadra', async () => {
+      const user = await createUser('comprador');
+      await fund(user.id, 300);
+      const freeze = await itemByCode('STREAK_FREEZE');
+
+      const result = await shop.purchase(user.id, freeze.id);
+
+      expect(result).toMatchObject({ coinBalance: 220, entry: { quantity: 1, isEquipped: false } });
+      const rows = (await dataSource.query(
+        `SELECT amount, reference_id FROM coin_transactions WHERE user_id = $1 AND type = 'SPEND_SHOP'`,
+        [user.id],
+      )) as { amount: number; reference_id: string }[];
+      expect(rows).toEqual([{ amount: -80, reference_id: freeze.id }]);
+      const [balance, sum] = await sums(user.id);
+      expect(balance).toBe(sum);
+    });
+
+    it('sin saldo falla con 409 y no deja rastro; con nivel bajo, 403', async () => {
+      const poor = await createUser('pobre');
+      const palette = await itemByCode('PALETTE_ARCANE');
+      await setLevel(poor.id, 5);
+      await expect(shop.purchase(poor.id, palette.id)).rejects.toMatchObject({ status: 409 });
+      const [balance, sum] = await sums(poor.id);
+      expect([balance, sum]).toEqual([0, 0]);
+
+      const novice = await createUser('novato');
+      await fund(novice.id, 1000);
+      await expect(shop.purchase(novice.id, palette.id)).rejects.toMatchObject({ status: 403 });
+      expect((await sums(novice.id))[0]).toBe(1000);
+    });
+
+    it('un cosmético no se compra dos veces y un consumible se acumula hasta su tope', async () => {
+      const user = await createUser('coleccionista');
+      await setLevel(user.id, 5);
+      await fund(user.id, 2000);
+      const palette = await itemByCode('PALETTE_CYBER');
+      await shop.purchase(user.id, palette.id);
+      await expect(shop.purchase(user.id, palette.id)).rejects.toMatchObject({ status: 409 });
+
+      const freeze = await itemByCode('STREAK_FREEZE');
+      for (let i = 0; i < 3; i += 1) await shop.purchase(user.id, freeze.id);
+      await expect(shop.purchase(user.id, freeze.id)).rejects.toMatchObject({ status: 409 });
+      const inv = await shop.getShop(user.id);
+      expect(inv.inventory.find((e) => e.itemId === freeze.id)?.quantity).toBe(3);
+      const [balance, sum] = await sums(user.id);
+      expect(balance).toBe(sum);
+    });
+
+    it('dos compras simultáneas con saldo para una: una entra y la otra recibe 409', async () => {
+      const user = await createUser('carreracompra');
+      await setLevel(user.id, 5);
+      await fund(user.id, 200);
+      const palette = await itemByCode('PALETTE_GOLD');
+
+      const attempts = await Promise.allSettled([shop.purchase(user.id, palette.id), shop.purchase(user.id, palette.id)]);
+
+      expect(attempts.filter((a) => a.status === 'fulfilled')).toHaveLength(1);
+      expect((attempts.find((a) => a.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ status: 409 });
+      const spent = (await dataSource.query(`SELECT COUNT(*)::int AS c FROM coin_transactions WHERE user_id = $1 AND type = 'SPEND_SHOP'`, [user.id])) as { c: number }[];
+      expect(spent[0].c).toBe(1);
+      const [balance, sum] = await sums(user.id);
+      expect(balance).toBe(0);
+      expect(sum).toBe(0);
+    });
+
+    it('equipar libera el anterior de la misma categoría; no se equipa lo que no se tiene ni un consumible', async () => {
+      const user = await createUser('equipador');
+      await setLevel(user.id, 5);
+      await fund(user.id, 1000);
+      const a = await itemByCode('PALETTE_ARCANE');
+      const b = await itemByCode('PALETTE_EMERALD');
+      const title = await itemByCode('TITLE_CHRONICLER');
+      const freeze = await itemByCode('STREAK_FREEZE');
+      for (const it of [a, b, title, freeze]) await shop.purchase(user.id, it.id);
+
+      await shop.setEquipped(user.id, a.id, true);
+      await shop.setEquipped(user.id, title.id, true);
+      const afterB = await shop.setEquipped(user.id, b.id, true);
+
+      const equipped = afterB.filter((e) => e.isEquipped).map((e) => e.itemId).sort();
+      expect(equipped).toEqual([b.id, title.id].sort());
+      const other = await createUser('sinnada');
+      await expect(shop.setEquipped(other.id, a.id, true)).rejects.toMatchObject({ status: 403 });
+      await expect(shop.setEquipped(user.id, freeze.id, true)).rejects.toMatchObject({ status: 409 });
+
+      const off = await shop.setEquipped(user.id, b.id, false);
+      expect(off.find((e) => e.itemId === b.id)?.isEquipped).toBe(false);
+    });
+
+    it('congelador de racha: racha 6, un día perdido y un congelador → queda en 7 y se gasta 1', async () => {
+      const user = await createUser('rachero');
+      const project = await dataSource.getRepository(Project).save({ name: 'Racha', description: null, ownerId: user.id });
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: user.id, role: ProjectRole.OWNER });
+      const task = await dataSource.getRepository(Activity).save({
+        projectId: project.id, assignedTo: null, title: 'Diaria', activityType: ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY }, xpReward: 50,
+      });
+      await dataSource.query(`UPDATE users SET current_streak = 6, last_completed_date = $2 WHERE id = $1`, [user.id, utcDay(-2)]);
+      await dataSource.query(`INSERT INTO user_inventory (user_id, item_id, quantity) VALUES ($1, $2, 1)`, [user.id, (await itemByCode('STREAK_FREEZE')).id]);
+
+      const done = await activities.completeActivity(project.id, task.id, user.id, {});
+
+      expect(done.currentStreak).toBe(7);
+      expect(done.streakFreezeUsed).toBe(1);
+      const left = (await dataSource.query(`SELECT quantity FROM user_inventory WHERE user_id = $1`, [user.id])) as { quantity: number }[];
+      expect(left[0].quantity).toBe(0);
+    });
+
+    it('sin congelador la racha se reinicia en 1 y no se gasta nada', async () => {
+      const user = await createUser('sinescudo');
+      const project = await dataSource.getRepository(Project).save({ name: 'Sin escudo', description: null, ownerId: user.id });
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: user.id, role: ProjectRole.OWNER });
+      const task = await dataSource.getRepository(Activity).save({
+        projectId: project.id, assignedTo: null, title: 'Diaria', activityType: ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY }, xpReward: 50,
+      });
+      await dataSource.query(`UPDATE users SET current_streak = 6, last_completed_date = $2 WHERE id = $1`, [user.id, utcDay(-2)]);
+
+      const done = await activities.completeActivity(project.id, task.id, user.id, {});
+
+      expect(done.currentStreak).toBe(1);
+      expect(done.streakFreezeUsed).toBe(0);
+    });
+
+    it('dos días perdidos con un solo congelador: la racha se reinicia y el congelador se conserva', async () => {
+      const user = await createUser('insuficiente');
+      const project = await dataSource.getRepository(Project).save({ name: 'Insuficiente', description: null, ownerId: user.id });
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: user.id, role: ProjectRole.OWNER });
+      const task = await dataSource.getRepository(Activity).save({
+        projectId: project.id, assignedTo: null, title: 'Diaria', activityType: ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY }, xpReward: 50,
+      });
+      await dataSource.query(`UPDATE users SET current_streak = 6, last_completed_date = $2 WHERE id = $1`, [user.id, utcDay(-3)]);
+      await dataSource.query(`INSERT INTO user_inventory (user_id, item_id, quantity) VALUES ($1, $2, 1)`, [user.id, (await itemByCode('STREAK_FREEZE')).id]);
+
+      const done = await activities.completeActivity(project.id, task.id, user.id, {});
+
+      expect(done.currentStreak).toBe(1);
+      const left = (await dataSource.query(`SELECT quantity FROM user_inventory WHERE user_id = $1`, [user.id])) as { quantity: number }[];
+      expect(left[0].quantity).toBe(1);
     });
   });
 });

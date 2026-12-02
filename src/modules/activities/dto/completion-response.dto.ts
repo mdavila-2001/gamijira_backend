@@ -20,5 +20,7 @@ export class CompletionResponseDto {
   coinsEarned: number;
   /** Saldo de monedas del beneficiario después de esta completación. */
   coinBalance: number;
+  /** Congeladores de racha gastados para cubrir días perdidos en esta completación. */
+  streakFreezeUsed: number;
 }
 

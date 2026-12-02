@@ -15,6 +15,8 @@ import { ProjectRole } from '../../../common/enums/project-role.enum.js';
 import { RecurrenceFrequency } from '../../../common/enums/recurrence-frequency.enum.js';
 import { SystemRole } from '../../../common/enums/system-role.enum.js';
 import { GamificationCalculatorService } from '../../gamification/services/gamification-calculator.service.js';
+import { STREAK_FREEZE_CODE } from '../../shop/shop.catalog.js';
+import { bridgeStreak, missedDays } from '../../gamification/rules/streak.rules.js';
 import { isRewardEligible, withheldProgress } from '../../gamification/rules/reward.rules.js';
 import { coinsForCompletion } from '../../economy/economy.rules.js';
 import { CoinTransactionType } from '../../economy/entities/coin-transaction.entity.js';
@@ -370,9 +372,26 @@ export class ActivitiesService {
         minTaskAgeMinutes: settings.minTaskAgeMinutes,
       });
 
+      // Congeladores de racha: cada uno cubre un día perdido (solo se gastan si alcanzan para todos).
+      let freezesUsed = 0;
+      let lastCompleted: string | Date | null = user.lastCompletedDate;
+      if (rewarded && user.currentStreak > 0 && missedDays(user.lastCompletedDate, targetDate) > 0) {
+        const bridge = bridgeStreak({
+          lastCompletedDate: user.lastCompletedDate,
+          executionDate: targetDate,
+          currentStreak: user.currentStreak,
+          freezes: await this.freezeCount(manager, beneficiaryUserId),
+        });
+        freezesUsed = bridge.freezesUsed;
+        lastCompleted = bridge.effectiveLastCompleted;
+        if (freezesUsed > 0) {
+          await this.consumeFreezes(manager, beneficiaryUserId, freezesUsed);
+        }
+      }
+
       const progress = rewarded
         ? this.gamificationCalculator.calculateGamificationProgress(
-            user.lastCompletedDate,
+            lastCompleted,
             targetDate,
             user.currentStreak,
             activity.xpReward,
@@ -433,6 +452,7 @@ export class ActivitiesService {
         rewardWithheld: !rewarded,
         coinsEarned,
         coinBalance,
+        streakFreezeUsed: freezesUsed,
       };
     });
   }
@@ -534,6 +554,25 @@ export class ActivitiesService {
       throw new NotFoundException(GAMIFICATION_MESSAGES.ACTIVITY_NOT_IN_PROJECT);
     }
     return lockedLog;
+  }
+
+  private async freezeCount(manager: EntityManager, userId: string): Promise<number> {
+    const rows = (await manager.query(
+      `SELECT COALESCE(SUM(i.quantity), 0)::int AS qty
+       FROM user_inventory i JOIN shop_items s ON s.id = i.item_id
+       WHERE i.user_id = $1 AND s.code = $2;`,
+      [userId, STREAK_FREEZE_CODE],
+    )) as { qty: number }[];
+    return Number(rows[0]?.qty ?? 0);
+  }
+
+  private async consumeFreezes(manager: EntityManager, userId: string, amount: number): Promise<void> {
+    await manager.query(
+      `UPDATE user_inventory SET quantity = quantity - $3
+       WHERE user_id = $1 AND quantity >= $3
+         AND item_id = (SELECT id FROM shop_items WHERE code = $2);`,
+      [userId, STREAK_FREEZE_CODE, amount],
+    );
   }
 
   private async lockUserRecord(manager: EntityManager, userId: string): Promise<User> {
