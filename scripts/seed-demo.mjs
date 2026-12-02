@@ -100,6 +100,90 @@ async function removeDemo() {
   return res.rowCount ?? 0;
 }
 
+const COIN_RATE = 0.5;
+const DAILY_COIN_CAP = 200;
+
+/** Movimientos del libro de un usuario, ordenados, con saldo corriente; null si el saldo bajaría de 0. */
+const withRunningBalance = (rows) => {
+  const sorted = [...rows].sort((x, y) => x.at.localeCompare(y.at));
+  let balance = 0;
+  const out = [];
+  for (const r of sorted) {
+    balance += r.amount;
+    if (balance < 0) return null;
+    out.push({ ...r, balanceAfter: balance });
+  }
+  return out;
+};
+
+/**
+ * Economía de la demo: monedas ganadas por cada tarea completada (con el tope diario), y para Ana un día
+ * de actividad extra: una misión, un enfoque, compras en la tienda y una recompensa propia canjeada.
+ * El libro siempre cuadra con `users.coin_balance`.
+ */
+async function seedEconomy(ids, earnedLogs) {
+  const shop = (await client.query(`SELECT id, code FROM shop_items WHERE code = ANY($1)`, [['STREAK_FREEZE', 'PALETTE_ARCANE', 'TITLE_CHRONICLER']])).rows;
+  const itemId = Object.fromEntries(shop.map((r) => [r.code, r.id]));
+  const hasShop = shop.length === 3;
+  const summary = new Map();
+
+  for (const key of new Set(earnedLogs.map((e) => e.actor))) {
+    const mine = earnedLogs.filter((e) => e.actor === key).sort((x, y) => x.at.localeCompare(y.at));
+    const perDay = new Map();
+    const rows = [];
+    for (const e of mine) {
+      const day = e.at.slice(0, 10);
+      const used = perDay.get(day) ?? 0;
+      const coins = Math.max(0, Math.min(Math.floor(e.xp * COIN_RATE), DAILY_COIN_CAP - used));
+      if (coins > 0) {
+        perDay.set(day, used + coins);
+        rows.push({ at: e.at, amount: coins, type: 'EARN_TASK', ref: e.id });
+      }
+    }
+
+    let extras = null;
+    if (key === 'ana' && hasShop) {
+      const yesterday = addDays(today, -1);
+      const focus = (await client.query(
+        `INSERT INTO focus_sessions (user_id, planned_minutes, status, started_at, ended_at, reward_coins)
+         VALUES ($1, 25, 'COMPLETED', $2, $3, 10) RETURNING id`,
+        [ids[key], `${yesterday}T16:00:00Z`, `${yesterday}T16:25:00Z`],
+      )).rows[0].id;
+      const custom = (await client.query(
+        `INSERT INTO shop_items (name, description, category, price, min_level, max_stock, effect_key, scope, owner_user_id)
+         VALUES ('Tarde de cine', '', 'CUSTOM', 150, 1, 1, 'custom', 'USER_CUSTOM', $1) RETURNING id`,
+        [ids[key]],
+      )).rows[0].id;
+      const quest = (await client.query(
+        `INSERT INTO reward_claims (user_id, kind, reference_key) VALUES ($1, 'QUEST_DAY', $2) RETURNING id`,
+        [ids[key], `FIRST_TASK:${today}`],
+      )).rows[0].id;
+      extras = [
+        { at: `${yesterday}T16:25:00Z`, amount: 10, type: 'EARN_FOCUS', ref: focus },
+        { at: `${yesterday}T18:00:00Z`, amount: -80, type: 'SPEND_SHOP', ref: itemId.STREAK_FREEZE },
+        { at: `${yesterday}T18:05:00Z`, amount: -100, type: 'SPEND_SHOP', ref: itemId.TITLE_CHRONICLER },
+        { at: `${yesterday}T18:10:00Z`, amount: -200, type: 'SPEND_SHOP', ref: itemId.PALETTE_ARCANE },
+        { at: `${yesterday}T18:20:00Z`, amount: -150, type: 'SPEND_SHOP', ref: custom },
+        { at: `${today}T08:00:00Z`, amount: 15, type: 'EARN_QUEST', ref: quest },
+      ];
+      await client.query(`INSERT INTO user_inventory (user_id, item_id, quantity, is_equipped) VALUES ($1, $2, 1, false), ($1, $3, 1, true), ($1, $4, 1, false)`,
+        [ids[key], itemId.STREAK_FREEZE, itemId.TITLE_CHRONICLER, itemId.PALETTE_ARCANE]);
+    }
+
+    const ledger = withRunningBalance([...rows, ...(extras ?? [])]) ?? withRunningBalance(rows) ?? [];
+    for (const r of ledger) {
+      await client.query(
+        `INSERT INTO coin_transactions (user_id, amount, type, reference_id, balance_after, created_at) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [ids[key], r.amount, r.type, r.ref, r.balanceAfter, r.at],
+      );
+    }
+    const finalBalance = ledger.length ? ledger[ledger.length - 1].balanceAfter : 0;
+    await client.query(`UPDATE users SET coin_balance = $2 WHERE id = $1`, [ids[key], finalBalance]);
+    summary.set(key, finalBalance);
+  }
+  return summary;
+}
+
 async function seed_() {
   const ids = {};
   for (const u of USERS) {
@@ -186,6 +270,7 @@ async function seed_() {
     stats.set(key, { totalXp, streak, last, level: totalXp <= 0 ? 1 : Math.floor(0.1 * Math.sqrt(totalXp)) + 1 });
   }
 
+  const earnedLogs = [];
   const queue = new Map();
   for (const [key, items] of earned) queue.set(key, [...items]);
 
@@ -196,11 +281,12 @@ async function seed_() {
       const idx = list.findIndex((it) => it.date === l.day && it.base === l.base);
       xp = list.splice(idx, 1)[0].xp;
     }
-    await client.query(
+    const inserted = await client.query(
       `INSERT INTO activity_logs (activity_id, user_id, execution_date, status, xp_earned, completed_at)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
       [l.activityId, l.actor ? ids[l.actor] : null, l.day, l.status, xp, l.status === 'COMPLETED' ? `${l.day}T17:00:00Z` : null],
     );
+    if (l.status === 'COMPLETED' && xp > 0) earnedLogs.push({ actor: l.actor, id: inserted.rows[0].id, at: `${l.day}T17:00:00Z`, xp });
   }
 
   for (const [key, s] of stats) {
@@ -209,7 +295,8 @@ async function seed_() {
       [ids[key], s.totalXp, s.level, s.streak, s.last],
     );
   }
-  return { logs: logs.length, stats };
+  const coins = await seedEconomy(ids, earnedLogs);
+  return { logs: logs.length, stats, coins };
 }
 
 await client.connect();
@@ -225,13 +312,13 @@ try {
     await client.query('COMMIT');
     console.log(`Datos demo borrados (${removed} usuarios).`);
   } else {
-    const { logs, stats } = await seed_();
+    const { logs, stats, coins } = await seed_();
     await client.query('COMMIT');
     console.log(`Datos demo cargados: ${USERS.length} usuarios, ${PROJECTS.length} proyectos, ${logs} registros de actividad.\n`);
     console.log('Contraseña de todos: ' + PASSWORD + '\n');
     for (const u of USERS) {
       const s = stats.get(u.key);
-      const extra = s ? `  Nivel ${s.level} · ${s.totalXp} XP · racha ${s.streak}` : '';
+      const extra = s ? `  Nivel ${s.level} · ${s.totalXp} XP · racha ${s.streak} · ${coins.get(u.key) ?? 0} monedas` : '';
       console.log(`  demo.${u.key}@gamijira.demo  (${u.role === 'SUPER_ADMIN' ? 'administrador' : u.key === 'diego' ? 'visor' : 'jugador'})${extra}`);
     }
   }
