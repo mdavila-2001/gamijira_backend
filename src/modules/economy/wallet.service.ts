@@ -9,6 +9,8 @@ export interface WalletMovement {
   referenceId: string | null;
   balanceAfter: number;
   createdAt: Date;
+  /** Qué fue: el nombre del artículo comprado o el título de la tarea; null si no aplica (misión, cofre, enfoque). */
+  label: string | null;
 }
 
 export interface WalletSummary {
@@ -79,11 +81,15 @@ export class WalletService {
       >,
       this.dataSource.query(
         `
-        SELECT id, amount, type, reference_id AS "referenceId",
-               balance_after AS "balanceAfter", created_at AS "createdAt"
-        FROM coin_transactions
-        WHERE user_id = $1
-        ORDER BY created_at DESC, id DESC
+        SELECT t.id, t.amount, t.type, t.reference_id AS "referenceId",
+               t.balance_after AS "balanceAfter", t.created_at AS "createdAt",
+               COALESCE(s.name, a.title) AS "label"
+        FROM coin_transactions t
+        LEFT JOIN shop_items s ON t.type = 'SPEND_SHOP' AND s.id = t.reference_id
+        LEFT JOIN activity_logs l ON t.type = 'EARN_TASK' AND l.id = t.reference_id
+        LEFT JOIN activities a ON a.id = l.activity_id
+        WHERE t.user_id = $1
+        ORDER BY t.created_at DESC, t.id DESC
         LIMIT $2;
         `,
         [userId, Math.min(Math.max(limit, 1), 100)],
