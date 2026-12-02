@@ -3,11 +3,23 @@ import { DataSource } from 'typeorm';
 import { CoinTransactionType } from '../economy/entities/coin-transaction.entity.js';
 import { WalletService } from '../economy/wallet.service.js';
 import { GamificationSettingsService } from '../gamification/services/gamification-settings.service.js';
-import { CompanionMood, companionMood, STAGNANT_AFTER_HOURS } from './companion.rules.js';
+import { CompanionMood, companionMood, STAGNANT_AFTER_HOURS, streakProtected } from './companion.rules.js';
+import { REST_DAY_CODE } from '../shop/shop.catalog.js';
 import { checkFocusCompletion, focusReward, FOCUS_MAX_MINUTES, FOCUS_MIN_MINUTES, isValidFocusMinutes } from './focus.rules.js';
+
+export interface DailyWrapUp {
+  completedToday: number;
+  xpEarnedToday: number;
+  coinsEarnedToday: number;
+  streakProtected: boolean;
+  restDayAvailableCount: number;
+  restDayActiveTomorrow: boolean;
+}
 
 export interface CompanionSummary {
   mood: CompanionMood;
+  restDayActive: boolean;
+  dailyWrapUp: DailyWrapUp;
   completedToday: number;
   pendingToday: number;
   stagnantCount: number;
@@ -28,6 +40,9 @@ export interface FocusCompletion {
   coinsEarned: number;
   coinBalance: number;
 }
+
+export const REST_DAY_NO_PASS_MESSAGE = 'No tienes pases de descanso. Compra uno en la tienda.';
+export const REST_DAY_ALREADY_MESSAGE = 'Ya tienes un descanso programado para mañana.';
 
 export const FOCUS_MINUTES_MESSAGE = `El bloque debe durar entre ${FOCUS_MIN_MINUTES} y ${FOCUS_MAX_MINUTES} minutos, en pasos de 5.`;
 export const FOCUS_ALREADY_ACTIVE_MESSAGE = 'Ya tienes un enfoque en curso. Termínalo o abandónalo antes de empezar otro.';
@@ -63,16 +78,92 @@ export class CompanionService {
     )) as { completedToday: number; pendingToday: number; stagnantCount: number }[];
     const counts = rows[0] ?? { completedToday: 0, pendingToday: 0, stagnantCount: 0 };
 
+    const wrap = await this.wrapUpFacts(userId, todayIso);
+
     const focus = (await this.dataSource.query(`SELECT id FROM focus_sessions WHERE user_id = $1 AND status = 'ACTIVE' LIMIT 1;`, [userId])) as {
       id: string;
     }[];
     const activeFocusId = focus[0]?.id ?? null;
 
     return {
-      mood: companionMood({ restDayActive: false, ...counts, focusActive: activeFocusId !== null }),
+      mood: companionMood({ restDayActive: wrap.restDayActive, ...counts, focusActive: activeFocusId !== null }),
       ...counts,
+      restDayActive: wrap.restDayActive,
+      dailyWrapUp: {
+        completedToday: counts.completedToday,
+        xpEarnedToday: wrap.xpEarnedToday,
+        coinsEarnedToday: wrap.coinsEarnedToday,
+        streakProtected: streakProtected({ streak: wrap.streak, completedToday: counts.completedToday, restDayActive: wrap.restDayActive }),
+        restDayAvailableCount: wrap.restDayAvailableCount,
+        restDayActiveTomorrow: wrap.restDayActiveTomorrow,
+      },
       activeFocusId,
     };
+  }
+
+  /** XP, monedas, racha y pases del día en una sola consulta con subselects agregados. */
+  private async wrapUpFacts(
+    userId: string,
+    todayIso: string,
+  ): Promise<{ xpEarnedToday: number; coinsEarnedToday: number; streak: number; restDayAvailableCount: number; restDayActive: boolean; restDayActiveTomorrow: boolean }> {
+    const rows = (await this.dataSource.query(
+      `
+      SELECT
+        u.current_streak AS "streak",
+        (u.rest_day_on = $2::date) AS "restDayActive",
+        (u.rest_day_on = $2::date + 1) AS "restDayActiveTomorrow",
+        COALESCE((SELECT SUM(l.xp_earned) FROM activity_logs l
+                  WHERE l.user_id = u.id AND l.status = 'COMPLETED'
+                    AND l.completed_at >= $2::date AND l.completed_at < $2::date + 1), 0)::int AS "xpEarnedToday",
+        COALESCE((SELECT SUM(t.amount) FROM coin_transactions t
+                  WHERE t.user_id = u.id AND t.amount > 0 AND t.type IN ('EARN_TASK', 'EARN_QUEST', 'EARN_BOSS', 'EARN_FOCUS')
+                    AND t.created_at >= $2::date AND t.created_at < $2::date + 1), 0)::int AS "coinsEarnedToday",
+        COALESCE((SELECT SUM(i.quantity) FROM user_inventory i JOIN shop_items s ON s.id = i.item_id
+                  WHERE i.user_id = u.id AND s.code = $3), 0)::int AS "restDayAvailableCount"
+      FROM users u WHERE u.id = $1;
+      `,
+      [userId, todayIso, REST_DAY_CODE],
+    )) as {
+      streak: number; restDayActive: boolean | null; restDayActiveTomorrow: boolean | null;
+      xpEarnedToday: number; coinsEarnedToday: number; restDayAvailableCount: number;
+    }[];
+    const r = rows[0];
+    return {
+      xpEarnedToday: Number(r?.xpEarnedToday ?? 0),
+      coinsEarnedToday: Number(r?.coinsEarnedToday ?? 0),
+      streak: Number(r?.streak ?? 0),
+      restDayAvailableCount: Number(r?.restDayAvailableCount ?? 0),
+      restDayActive: r?.restDayActive === true,
+      restDayActiveTomorrow: r?.restDayActiveTomorrow === true,
+    };
+  }
+
+  /**
+   * Programa el descanso de mañana: gasta 1 pase y fija `users.rest_day_on`, en una transacción con el
+   * usuario bloqueado (dos clics a la vez gastan un solo pase).
+   */
+  async scheduleRestDay(userId: string, todayIso: string): Promise<{ restDayOn: string; restDayAvailableCount: number }> {
+    return this.dataSource.transaction(async (manager) => {
+      const users = (await manager.query(
+        `SELECT ($2::date + 1)::text AS tomorrow, (rest_day_on IS NOT NULL AND rest_day_on > $2::date) AS "alreadyScheduled"
+         FROM users WHERE id = $1 FOR UPDATE;`,
+        [userId, todayIso],
+      )) as { tomorrow: string; alreadyScheduled: boolean }[];
+      if (!users[0]) throw new NotFoundException('Usuario no encontrado.');
+      if (users[0].alreadyScheduled) throw new ConflictException(REST_DAY_ALREADY_MESSAGE);
+
+      const used = (await manager.query(
+        `UPDATE user_inventory SET quantity = quantity - 1
+         WHERE user_id = $1 AND quantity >= 1 AND item_id = (SELECT id FROM shop_items WHERE code = $2)
+         RETURNING quantity;`,
+        [userId, REST_DAY_CODE],
+      )) as unknown;
+      const left = (Array.isArray(used) && Array.isArray(used[0]) ? used[0] : used) as { quantity: number }[];
+      if (!left[0]) throw new ConflictException(REST_DAY_NO_PASS_MESSAGE);
+
+      await manager.query(`UPDATE users SET rest_day_on = $2::date + 1 WHERE id = $1;`, [userId, todayIso]);
+      return { restDayOn: users[0].tomorrow, restDayAvailableCount: Number(left[0].quantity) };
+    });
   }
 
   async startFocus(userId: string, plannedMinutes: number): Promise<FocusView> {

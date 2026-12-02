@@ -1351,4 +1351,99 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       expect((await ledger(user.id))[0]).toBe(0);
     });
   });
+
+  describe('Cierre de jornada: día de descanso y resumen', () => {
+    const today = (): string => utcDay(0);
+    const itemId = async (code: string): Promise<string> => (await dataSource.getRepository(ShopItem).findOneByOrFail({ code })).id;
+    const givePass = async (userId: string, qty: number): Promise<void> => {
+      await dataSource.query(`INSERT INTO user_inventory (user_id, item_id, quantity) VALUES ($1, $2, $3)`, [userId, await itemId('REST_DAY'), qty]);
+    };
+    const passes = async (userId: string): Promise<number> =>
+      Number(((await dataSource.query(`SELECT COALESCE(SUM(quantity),0)::int q FROM user_inventory WHERE user_id = $1`, [userId])) as { q: number }[])[0].q);
+
+    it('programar el descanso gasta un pase y fija mañana; el resumen lo refleja', async () => {
+      const user = await createUser('descanso');
+      await givePass(user.id, 2);
+
+      const result = await companion.scheduleRestDay(user.id, today());
+
+      expect(result).toEqual({ restDayOn: utcDay(1), restDayAvailableCount: 1 });
+      expect(await passes(user.id)).toBe(1);
+      const wrap = (await companion.getCompanion(user.id, today())).dailyWrapUp;
+      expect(wrap).toMatchObject({ restDayActiveTomorrow: true, restDayAvailableCount: 1 });
+    });
+
+    it('sin pase da 409 y no cambia nada; con uno ya programado también 409 y no gasta otro', async () => {
+      const user = await createUser('sinpase');
+      await expect(companion.scheduleRestDay(user.id, today())).rejects.toMatchObject({ status: 409 });
+      expect((await dataSource.query(`SELECT rest_day_on FROM users WHERE id = $1`, [user.id]) as { rest_day_on: string | null }[])[0].rest_day_on).toBeNull();
+
+      await givePass(user.id, 2);
+      await companion.scheduleRestDay(user.id, today());
+      await expect(companion.scheduleRestDay(user.id, today())).rejects.toMatchObject({ status: 409 });
+      expect(await passes(user.id)).toBe(1);
+    });
+
+    it('dos programaciones simultáneas gastan un solo pase', async () => {
+      const user = await createUser('descansodoble');
+      await givePass(user.id, 3);
+      const attempts = await Promise.allSettled([companion.scheduleRestDay(user.id, today()), companion.scheduleRestDay(user.id, today())]);
+      expect(attempts.filter((a) => a.status === 'fulfilled')).toHaveLength(1);
+      expect((attempts.find((a) => a.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ status: 409 });
+      expect(await passes(user.id)).toBe(2);
+    });
+
+    it('un día de descanso activo hoy pone a Kibo a descansar y protege la racha', async () => {
+      const user = await createUser('descansohoy');
+      await dataSource.query(`UPDATE users SET rest_day_on = $2, current_streak = 4 WHERE id = $1`, [user.id, today()]);
+      const summary = await companion.getCompanion(user.id, today());
+      expect(summary).toMatchObject({ mood: 'RESTING', restDayActive: true });
+      expect(summary.dailyWrapUp.streakProtected).toBe(true);
+    });
+
+    it('la racha sobrevive a un día de descanso: racha 6, descanso ayer, completo hoy → 7 sin gastar congeladores', async () => {
+      const user = await createUser('rachadescanso');
+      const project = await dataSource.getRepository(Project).save({ name: 'Descanso', description: null, ownerId: user.id });
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: user.id, role: ProjectRole.OWNER });
+      const task = await dataSource.getRepository(Activity).save({
+        projectId: project.id, assignedTo: null, title: 'Diaria', activityType: ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY }, xpReward: 50,
+      });
+      await dataSource.query(`UPDATE users SET current_streak = 6, last_completed_date = $2, rest_day_on = $3 WHERE id = $1`, [user.id, utcDay(-2), utcDay(-1)]);
+
+      const done = await activities.completeActivity(project.id, task.id, user.id, {});
+
+      expect(done.currentStreak).toBe(7);
+      expect(done.streakFreezeUsed).toBe(0);
+    });
+
+    it('sin descanso programado la misma racha se reinicia en 1', async () => {
+      const user = await createUser('sindescanso');
+      const project = await dataSource.getRepository(Project).save({ name: 'Sin descanso', description: null, ownerId: user.id });
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: user.id, role: ProjectRole.OWNER });
+      const task = await dataSource.getRepository(Activity).save({
+        projectId: project.id, assignedTo: null, title: 'Diaria', activityType: ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY }, xpReward: 50,
+      });
+      await dataSource.query(`UPDATE users SET current_streak = 6, last_completed_date = $2 WHERE id = $1`, [user.id, utcDay(-2)]);
+      expect((await activities.completeActivity(project.id, task.id, user.id, {})).currentStreak).toBe(1);
+    });
+
+    it('el resumen cuenta XP y monedas ganadas hoy y no cuenta los gastos ni los ajustes', async () => {
+      const user = await createUser('resumen');
+      const project = await dataSource.getRepository(Project).save({ name: 'Resumen', description: null, ownerId: user.id });
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: user.id, role: ProjectRole.OWNER });
+      const task = await dataSource.getRepository(Activity).save({
+        projectId: project.id, assignedTo: null, title: 'Diaria', activityType: ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY }, xpReward: 100,
+      });
+      await dataSource.transaction((m) => wallet.credit(m, user.id, 500, CoinTransactionType.ADMIN_ADJUST, null));
+      const done = await activities.completeActivity(project.id, task.id, user.id, {});
+      await dataSource.transaction((m) => wallet.debit(m, user.id, 100, CoinTransactionType.SPEND_SHOP, null));
+
+      const wrap = (await companion.getCompanion(user.id, today())).dailyWrapUp;
+
+      expect(wrap).toMatchObject({ completedToday: 1, xpEarnedToday: done.xpEarned, coinsEarnedToday: done.coinsEarned, streakProtected: true });
+    });
+  });
 });

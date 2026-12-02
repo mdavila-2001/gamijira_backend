@@ -43,4 +43,29 @@ describe('bridgeStreak', () => {
   it('sin racha que proteger no gasta', () => {
     expect(bridgeStreak({ ...base, currentStreak: 0, lastCompletedDate: '2026-11-30', freezes: 1 }).freezesUsed).toBe(0);
   });
+
+  describe('con día de descanso programado', () => {
+    it('un día de descanso cubre el único día perdido sin gastar congeladores', () => {
+      expect(bridgeStreak({ ...base, lastCompletedDate: '2026-11-30', freezes: 0, restDayOn: '2026-12-01' })).toEqual({
+        freezesUsed: 0, effectiveLastCompleted: '2026-12-01',
+      });
+    });
+    it('descanso más un congelador cubren dos días perdidos', () => {
+      expect(bridgeStreak({ ...base, lastCompletedDate: '2026-11-29', freezes: 1, restDayOn: '2026-11-30' })).toEqual({
+        freezesUsed: 1, effectiveLastCompleted: '2026-12-01',
+      });
+    });
+    it('descanso sin congeladores no alcanza para dos días perdidos: se reinicia y no se gasta nada', () => {
+      expect(bridgeStreak({ ...base, lastCompletedDate: '2026-11-29', freezes: 0, restDayOn: '2026-11-30' })).toEqual({
+        freezesUsed: 0, effectiveLastCompleted: '2026-11-29',
+      });
+    });
+    it('un día de descanso fuera del hueco (anterior o posterior) no cuenta', () => {
+      expect(bridgeStreak({ ...base, lastCompletedDate: '2026-11-30', freezes: 0, restDayOn: '2026-11-20' }).freezesUsed).toBe(0);
+      expect(bridgeStreak({ ...base, lastCompletedDate: '2026-11-30', freezes: 0, restDayOn: '2026-12-02' }).effectiveLastCompleted).toBe('2026-11-30');
+    });
+    it('el día de descanso no cuenta si es el mismo día de la última tarea', () => {
+      expect(bridgeStreak({ ...base, lastCompletedDate: '2026-11-30', freezes: 0, restDayOn: '2026-11-30' }).effectiveLastCompleted).toBe('2026-11-30');
+    });
+  });
 });

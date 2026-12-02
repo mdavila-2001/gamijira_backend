@@ -27,3 +27,7 @@ export const companionMood = ({ restDayActive, completedToday, pendingToday, sta
   if (completedToday > 0) return 'HAPPY';
   return 'CALM';
 };
+
+/** La racha está a salvo hoy si ya se cumplió algo o hay un día de descanso activo. Sin racha no hay nada que proteger. */
+export const streakProtected = ({ streak, completedToday, restDayActive }: { streak: number; completedToday: number; restDayActive: boolean }): boolean =>
+  streak > 0 && (completedToday > 0 || restDayActive);

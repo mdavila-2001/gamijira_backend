@@ -20,6 +20,12 @@ export class CompanionController {
     return this.companion.getCompanion(userId, todayIso());
   }
 
+  @Post('me/rest-day')
+  @HttpCode(HttpStatus.OK)
+  scheduleRestDay(@GetUser('userId') userId: string): Promise<{ restDayOn: string; restDayAvailableCount: number }> {
+    return this.companion.scheduleRestDay(userId, todayIso());
+  }
+
   @Post('focus')
   @HttpCode(HttpStatus.CREATED)
   start(@GetUser('userId') userId: string, @Body() dto: StartFocusDto): Promise<FocusView> {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { companionMood, MoodInput } from './companion.rules.js';
+import { companionMood, MoodInput, streakProtected } from './companion.rules.js';
 
 describe('companionMood', () => {
   const base: MoodInput = { restDayActive: false, completedToday: 0, pendingToday: 0, stagnantCount: 0, focusActive: false };
@@ -29,5 +29,20 @@ describe('companionMood', () => {
   });
   it('un día de descanso activo gana a todo lo demás', () => {
     expect(mood({ restDayActive: true, focusActive: true, stagnantCount: 5, completedToday: 1, pendingToday: 3 })).toBe('RESTING');
+  });
+});
+
+describe('streakProtected', () => {
+  it('con racha y algo completado hoy, está protegida', () => {
+    expect(streakProtected({ streak: 5, completedToday: 1, restDayActive: false })).toBe(true);
+  });
+  it('con racha y día de descanso activo, está protegida', () => {
+    expect(streakProtected({ streak: 5, completedToday: 0, restDayActive: true })).toBe(true);
+  });
+  it('con racha pero sin nada hoy ni descanso, no lo está todavía', () => {
+    expect(streakProtected({ streak: 5, completedToday: 0, restDayActive: false })).toBe(false);
+  });
+  it('sin racha no hay nada que proteger', () => {
+    expect(streakProtected({ streak: 0, completedToday: 3, restDayActive: true })).toBe(false);
   });
 });

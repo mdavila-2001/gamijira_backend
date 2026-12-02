@@ -53,6 +53,10 @@ export class User {
   @Column({ name: 'coin_balance', type: 'int', default: 0 })
   coinBalance: number;
 
+  /** Último día de descanso programado: ese día no rompe la racha. Se consume 1 pase al programarlo. */
+  @Column({ name: 'rest_day_on', type: 'date', nullable: true })
+  restDayOn: string | null;
+
   @Column({ name: 'current_streak', type: 'int', default: 0 })
   currentStreak: number;
 

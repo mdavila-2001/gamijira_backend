@@ -381,6 +381,7 @@ export class ActivitiesService {
           executionDate: targetDate,
           currentStreak: user.currentStreak,
           freezes: await this.freezeCount(manager, beneficiaryUserId),
+          restDayOn: user.restDayOn,
         });
         freezesUsed = bridge.freezesUsed;
         lastCompleted = bridge.effectiveLastCompleted;
