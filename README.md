@@ -122,6 +122,7 @@ Por defecto se aceptan todos los orígenes (cómodo en desarrollo). En producci�
 - **Users:** `GET /users?search=`
 - **Projects:** `GET /projects`, `POST /projects`, `GET /projects/:id`, `PATCH /projects/:id`, `POST /projects/:id/members`, `DELETE /projects/:id/members/:userId`
 - **Activities:** `PATCH /projects/:projectId/activities/:activityId/status` (mover una tarjeta del tablero: `{ status: PENDING | IN_PROGRESS | IN_REVIEW, executionDate? }`), `GET /activities/my-daily`, `GET /projects/:projectId/activities` (todas, con su programación), `GET /projects/:projectId/activities/today`, `POST /projects/:projectId/activities`, `POST /projects/:projectId/activities/:activityId/complete`
+- **Gamification:** `GET /gamification/settings` (reglas vigentes: bono de racha, días máximos y factor de nivel; lectura para cualquier usuario autenticado, la edición es solo de `SUPER_ADMIN` en `/admin/gamification`)
 - **Admin** (exige rol `SUPER_ADMIN` vigente en la base, no solo en el token):
   `GET /admin/users?search=`, `POST /admin/users/:id/xp` (`{ delta, reason }`), `PATCH /admin/users/:id/role`,
   `GET /admin/activities?search=`, `PATCH /admin/activities/:id` (`{ xpReward }`),
