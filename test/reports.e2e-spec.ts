@@ -12,6 +12,8 @@ import { Activity } from '../src/modules/activities/entities/activity.entity.js'
 import { ActivitiesService } from '../src/modules/activities/services/activities.service.js';
 import { RecurrenceEvaluatorService } from '../src/modules/activities/services/recurrence-evaluator.service.js';
 import { WalletService } from '../src/modules/economy/wallet.service.js';
+import { FocusSession } from '../src/modules/companion/entities/focus-session.entity.js';
+import { CompanionService } from '../src/modules/companion/companion.service.js';
 import { ShopItem } from '../src/modules/shop/entities/shop-item.entity.js';
 import { UserInventory } from '../src/modules/shop/entities/user-inventory.entity.js';
 import { ShopService } from '../src/modules/shop/shop.service.js';
@@ -38,6 +40,7 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
   let wallet: WalletService;
   let rewards: RewardsService;
   let shop: ShopService;
+  let companion: CompanionService;
 
   let projectId: string;
   let ana: User;
@@ -79,6 +82,7 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
         RewardClaim,
         ShopItem,
         UserInventory,
+        FocusSession,
       ],
       synchronize: true,
       dropSchema: true,
@@ -95,6 +99,7 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       wallet,
     );
     reports = new ReportsService(dataSource, activities);
+    companion = new CompanionService(dataSource, wallet, new GamificationSettingsService(dataSource));
     shop = new ShopService(dataSource, wallet);
     await shop.seedCatalog();
     rewards = new RewardsService(dataSource, activities, new RecurrenceEvaluatorService(), wallet);
@@ -1205,6 +1210,145 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       await expect(
         dataSource.query(`INSERT INTO shop_items (name, category, price, effect_key, scope) VALUES ('sin dueño', 'CUSTOM', 10, 'custom', 'USER_CUSTOM')`),
       ).rejects.toThrow();
+    });
+  });
+
+  describe('Kibo: ánimo derivado y enfoque cronometrado', () => {
+    const today = (): string => utcDay(0);
+    const backdate = (id: string, minutes: number): Promise<unknown> =>
+      dataSource.query(`UPDATE focus_sessions SET started_at = now() - ($2 || ' minutes')::interval WHERE id = $1`, [id, String(minutes)]);
+    const ledger = async (userId: string): Promise<[number, number]> => {
+      const r = (await dataSource.query(
+        `SELECT u.coin_balance::int AS b, COALESCE((SELECT SUM(amount) FROM coin_transactions WHERE user_id = u.id), 0)::int AS s FROM users u WHERE u.id = $1`,
+        [userId],
+      )) as { b: number; s: number }[];
+      return [r[0].b, r[0].s];
+    };
+
+    it('sin actividad Kibo está en calma; con un enfoque activo, concentrado', async () => {
+      const user = await createUser('kibocalma');
+      expect(await companion.getCompanion(user.id, today())).toMatchObject({ mood: 'CALM', completedToday: 0, activeFocusId: null });
+      const f = await companion.startFocus(user.id, 25);
+      expect(await companion.getCompanion(user.id, today())).toMatchObject({ mood: 'FOCUSED', activeFocusId: f.id });
+    });
+
+    it('completar tareas lo alegra y completarlas todas lo manda a descansar', async () => {
+      const user = await createUser('kibofeliz');
+      const project = await dataSource.getRepository(Project).save({ name: 'Kibo', description: null, ownerId: user.id });
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: user.id, role: ProjectRole.OWNER });
+      const make = (title: string) =>
+        dataSource.getRepository(Activity).save({
+          projectId: project.id, assignedTo: user.id, title, activityType: ActivityType.RECURRING,
+          recurrencePattern: { freq: RecurrenceFrequency.DAILY }, xpReward: 50,
+        });
+      const [a, b] = [await make('Una'), await make('Dos')];
+      await activities.getTodayActivities(project.id, user.id).catch(() => undefined);
+      await dataSource.query(`INSERT INTO activity_logs (activity_id, user_id, execution_date) VALUES ($1, $3, $4), ($2, $3, $4) ON CONFLICT DO NOTHING`, [a.id, b.id, user.id, today()]);
+
+      expect(await companion.getCompanion(user.id, today())).toMatchObject({ mood: 'CALM', pendingToday: 2 });
+      await activities.completeActivity(project.id, a.id, user.id, {});
+      expect(await companion.getCompanion(user.id, today())).toMatchObject({ mood: 'HAPPY', completedToday: 1, pendingToday: 1 });
+      await activities.completeActivity(project.id, b.id, user.id, {});
+      expect(await companion.getCompanion(user.id, today())).toMatchObject({ mood: 'RESTING', completedToday: 2, pendingToday: 0 });
+    });
+
+    it('una tarea en curso sin moverse hace más de 48 h cansa a Kibo; una reciente no', async () => {
+      const user = await createUser('kibocansado');
+      const project = await dataSource.getRepository(Project).save({ name: 'Cansancio', description: null, ownerId: user.id });
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: user.id, role: ProjectRole.OWNER });
+      const act = await dataSource.getRepository(Activity).save({
+        projectId: project.id, assignedTo: user.id, title: 'Vieja', activityType: ActivityType.ONCE, dueDate: utcDay(-5), xpReward: 50,
+      });
+      const log = await dataSource.getRepository(ActivityLog).save({
+        activityId: act.id, userId: user.id, executionDate: utcDay(-5), status: LogStatus.IN_PROGRESS,
+      });
+      await dataSource.query(`UPDATE activity_logs SET status_changed_at = now() - interval '47 hours' WHERE id = $1`, [log.id]);
+      expect((await companion.getCompanion(user.id, today())).stagnantCount).toBe(0);
+      await dataSource.query(`UPDATE activity_logs SET status_changed_at = now() - interval '49 hours' WHERE id = $1`, [log.id]);
+      expect(await companion.getCompanion(user.id, today())).toMatchObject({ mood: 'TIRED', stagnantCount: 1 });
+    });
+
+    it('duración inválida da 400; un segundo enfoque a la vez da 409 (también en carrera)', async () => {
+      const user = await createUser('foco');
+      await expect(companion.startFocus(user.id, 7)).rejects.toMatchObject({ status: 400 });
+      await expect(companion.startFocus(user.id, 120)).rejects.toMatchObject({ status: 400 });
+
+      const attempts = await Promise.allSettled([companion.startFocus(user.id, 25), companion.startFocus(user.id, 25)]);
+      expect(attempts.filter((a) => a.status === 'fulfilled')).toHaveLength(1);
+      expect((attempts.find((a) => a.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ status: 409 });
+    });
+
+    it('completar antes de tiempo da 400 y no paga ni cierra el enfoque', async () => {
+      const user = await createUser('focoprisa');
+      const f = await companion.startFocus(user.id, 25);
+      await backdate(f.id, 10);
+
+      await expect(companion.completeFocus(user.id, f.id, today())).rejects.toMatchObject({ status: 400 });
+
+      expect((await companion.getFocus(user.id, f.id)).status).toBe('ACTIVE');
+      expect((await ledger(user.id))[0]).toBe(0);
+    });
+
+    it('completar al terminar paga 2 monedas por bloque de 5 min, deja EARN_FOCUS y el libro cuadra', async () => {
+      const user = await createUser('focook');
+      const f = await companion.startFocus(user.id, 25);
+      await backdate(f.id, 26);
+
+      const done = await companion.completeFocus(user.id, f.id, today());
+
+      expect(done).toMatchObject({ coinsEarned: 10, coinBalance: 10, session: { status: 'COMPLETED', rewardCoins: 10 } });
+      const rows = (await dataSource.query(`SELECT amount, reference_id FROM coin_transactions WHERE user_id = $1 AND type = 'EARN_FOCUS'`, [user.id])) as { amount: number; reference_id: string }[];
+      expect(rows).toEqual([{ amount: 10, reference_id: f.id }]);
+      const [balance, sum] = await ledger(user.id);
+      expect(balance).toBe(sum);
+      // y ya se puede empezar otro
+      await expect(companion.startFocus(user.id, 25)).resolves.toMatchObject({ status: 'ACTIVE' });
+    });
+
+    it('cerrar dos veces a la vez: uno cobra, el otro recibe 409, una sola fila EARN_FOCUS', async () => {
+      const user = await createUser('focodoble');
+      const f = await companion.startFocus(user.id, 25);
+      await backdate(f.id, 30);
+
+      const attempts = await Promise.allSettled([companion.completeFocus(user.id, f.id, today()), companion.completeFocus(user.id, f.id, today())]);
+
+      expect(attempts.filter((a) => a.status === 'fulfilled')).toHaveLength(1);
+      expect((attempts.find((a) => a.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ status: 409 });
+      const n = (await dataSource.query(`SELECT COUNT(*)::int AS c FROM coin_transactions WHERE user_id = $1 AND type = 'EARN_FOCUS'`, [user.id])) as { c: number }[];
+      expect(n[0].c).toBe(1);
+    });
+
+    it('el enfoque comparte el tope diario con las tareas: con el tope casi agotado paga solo lo que queda', async () => {
+      const user = await createUser('focotope');
+      await dataSource.query(`UPDATE gamification_settings SET daily_coin_cap = 60 WHERE id = 1`);
+      try {
+        await dataSource.transaction((m) => wallet.credit(m, user.id, 55, CoinTransactionType.EARN_TASK, null));
+        const f = await companion.startFocus(user.id, 25);
+        await backdate(f.id, 30);
+
+        const done = await companion.completeFocus(user.id, f.id, today());
+
+        expect(done.coinsEarned).toBe(5);
+        const [balance, sum] = await ledger(user.id);
+        expect([balance, sum]).toEqual([60, 60]);
+      } finally {
+        await dataSource.query(`UPDATE gamification_settings SET daily_coin_cap = 200 WHERE id = 1`);
+      }
+    });
+
+    it('abandonar no paga; uno ajeno da 404; uno ya cerrado da 409', async () => {
+      const user = await createUser('focoabandona');
+      const other = await createUser('focoajeno');
+      const f = await companion.startFocus(user.id, 25);
+
+      await expect(companion.getFocus(other.id, f.id)).rejects.toMatchObject({ status: 404 });
+      await expect(companion.abandonFocus(other.id, f.id)).rejects.toMatchObject({ status: 404 });
+      await expect(companion.completeFocus(other.id, f.id, today())).rejects.toMatchObject({ status: 404 });
+
+      expect(await companion.abandonFocus(user.id, f.id)).toMatchObject({ status: 'ABANDONED' });
+      await expect(companion.abandonFocus(user.id, f.id)).rejects.toMatchObject({ status: 409 });
+      await expect(companion.completeFocus(user.id, f.id, today())).rejects.toMatchObject({ status: 409 });
+      expect((await ledger(user.id))[0]).toBe(0);
     });
   });
 });

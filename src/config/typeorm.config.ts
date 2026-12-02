@@ -1,6 +1,7 @@
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { ActivityLog } from '../modules/activities/entities/activity-log.entity.js';
 import { Activity } from '../modules/activities/entities/activity.entity.js';
+import { FocusSession } from '../modules/companion/entities/focus-session.entity.js';
 import { ShopItem } from '../modules/shop/entities/shop-item.entity.js';
 import { UserInventory } from '../modules/shop/entities/user-inventory.entity.js';
 import { RewardClaim } from '../modules/rewards/entities/reward-claim.entity.js';
@@ -32,6 +33,7 @@ export const getTypeOrmConfig = (): TypeOrmModuleOptions => {
       CoinTransaction,
       RewardClaim,
       ShopItem,
+      FocusSession,
       UserInventory,
     ],
     synchronize: process.env.NODE_ENV !== 'production',
