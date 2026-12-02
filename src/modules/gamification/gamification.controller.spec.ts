@@ -6,7 +6,15 @@ import { GamificationSettings } from './interfaces/gamification-settings.interfa
 import { GamificationSettingsService } from './services/gamification-settings.service.js';
 
 describe('GamificationController', () => {
-  const settings: GamificationSettings = { streakBonusPerDay: 0.05, maxStreakDays: 10, levelFactor: 0.2 };
+  const settings: GamificationSettings = {
+    streakBonusPerDay: 0.05,
+    maxStreakDays: 10,
+    levelFactor: 0.2,
+    coinRate: 0.5,
+    dailyCoinCap: 200,
+    minTaskAgeMinutes: 10,
+    bossReward: 60,
+  };
 
   async function build() {
     const service = { get: vi.fn().mockResolvedValue(settings) };

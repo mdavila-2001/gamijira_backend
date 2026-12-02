@@ -15,6 +15,7 @@ import { ProjectRole } from '../../../common/enums/project-role.enum.js';
 import { RecurrenceFrequency } from '../../../common/enums/recurrence-frequency.enum.js';
 import { SystemRole } from '../../../common/enums/system-role.enum.js';
 import { GamificationCalculatorService } from '../../gamification/services/gamification-calculator.service.js';
+import { isRewardEligible, withheldProgress } from '../../gamification/rules/reward.rules.js';
 import { GamificationSettingsService } from '../../gamification/services/gamification-settings.service.js';
 import { ProjectMember } from '../../projects/entities/project-member.entity.js';
 import { User } from '../../users/entities/user.entity.js';
@@ -357,27 +358,41 @@ export class ActivitiesService {
 
       const user = await this.lockUserRecord(manager, beneficiaryUserId);
 
-      const progress = this.gamificationCalculator.calculateGamificationProgress(
-        user.lastCompletedDate,
-        targetDate,
-        user.currentStreak,
-        activity.xpReward,
-        user.totalXp,
-        user.currentLevel,
-        settings,
-      );
+      const now = new Date();
+      const rewarded = isRewardEligible({
+        activityType: activity.activityType,
+        activityCreatedAt: activity.createdAt,
+        completedAt: now,
+        minTaskAgeMinutes: settings.minTaskAgeMinutes,
+      });
+
+      const progress = rewarded
+        ? this.gamificationCalculator.calculateGamificationProgress(
+            user.lastCompletedDate,
+            targetDate,
+            user.currentStreak,
+            activity.xpReward,
+            user.totalXp,
+            user.currentLevel,
+            settings,
+          )
+        : withheldProgress(user);
 
       log.status = LogStatus.COMPLETED;
       log.xpEarned = progress.earnedXp;
-      log.completedAt = new Date();
+      log.completedAt = now;
+      log.statusChangedAt = now;
       log.userId = beneficiaryUserId;
       await manager.save(ActivityLog, log);
 
-      user.totalXp = progress.newTotalXp;
-      user.currentLevel = progress.newLevel;
-      user.currentStreak = progress.newStreak;
-      user.lastCompletedDate = targetDate;
-      await manager.save(User, user);
+      // Sin recompensa el usuario no cambia: tampoco avanza la racha.
+      if (rewarded) {
+        user.totalXp = progress.newTotalXp;
+        user.currentLevel = progress.newLevel;
+        user.currentStreak = progress.newStreak;
+        user.lastCompletedDate = targetDate;
+        await manager.save(User, user);
+      }
 
       return {
         logId: log.id,
@@ -391,6 +406,7 @@ export class ActivitiesService {
         currentLevel: user.currentLevel,
         levelUp: progress.levelUp,
         completedAt: log.completedAt,
+        rewardWithheld: !rewarded,
       };
     });
   }
@@ -426,6 +442,7 @@ export class ActivitiesService {
       }
 
       log.status = dto.status;
+      log.statusChangedAt = new Date();
       await manager.save(ActivityLog, log);
 
       return {

@@ -347,6 +347,12 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       dueDate: today,
     });
 
+    // Tareas creadas con antelación: esta prueba es de rachas, no de la regla anti-farming.
+    await dataSource.query(
+      `UPDATE activities SET created_at = now() - interval '2 days' WHERE id = ANY($1)`,
+      [[first.id, second.id]],
+    );
+
     const r1 = await activities.completeActivity(project.id, first.id, dani.id, {
       executionDate: yesterday,
     });
@@ -457,6 +463,99 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       expect(logs).toHaveLength(1);
       expect(logs[0].user_id).toBeNull();
       expect(members.every((m) => m.assignedTasksCount === 0)).toBe(true);
+    });
+  });
+  describe('anti-farming y status_changed_at', () => {
+    const setup = async (username: string) => {
+      const owner = await createUser(username);
+      const project = await dataSource
+        .getRepository(Project)
+        .save({ name: `Proyecto ${username}`, description: null, ownerId: owner.id });
+      await dataSource
+        .getRepository(ProjectMember)
+        .save({ projectId: project.id, userId: owner.id, role: ProjectRole.OWNER });
+      return { owner, project };
+    };
+
+    it('crear una tarea única y completarla al instante ya no da XP, pero queda completada', async () => {
+      const { owner, project } = await setup('granjero');
+      const today = utcDay(0);
+      const task = await activities.createActivity(project.id, {
+        title: 'Tarea exprés',
+        activityType: ActivityType.ONCE,
+        dueDate: today,
+      });
+
+      const result = await activities.completeActivity(project.id, task.id, owner.id, {});
+
+      const stored = (await dataSource.query(
+        `SELECT u.total_xp, u.current_streak, l.status, l.xp_earned, l.status_changed_at
+         FROM users u JOIN activity_logs l ON l.user_id = u.id
+         WHERE u.id = $1 AND l.activity_id = $2`,
+        [owner.id, task.id],
+      )) as { total_xp: number; current_streak: number; status: string; xp_earned: number; status_changed_at: Date | null }[];
+
+      expect(result.rewardWithheld).toBe(true);
+      expect(result.xpEarned).toBe(0);
+      expect(stored[0]).toMatchObject({ total_xp: 0, current_streak: 0, status: 'COMPLETED', xp_earned: 0 });
+      expect(stored[0].status_changed_at).not.toBeNull();
+    });
+
+    it('la misma tarea paga normalmente si se creó antes de la edad mínima', async () => {
+      const { owner, project } = await setup('paciente');
+      const task = await activities.createActivity(project.id, {
+        title: 'Tarea planificada',
+        activityType: ActivityType.ONCE,
+        dueDate: utcDay(0),
+      });
+      await dataSource.query(
+        `UPDATE activities SET created_at = now() - interval '11 minutes' WHERE id = $1`,
+        [task.id],
+      );
+
+      const result = await activities.completeActivity(project.id, task.id, owner.id, {});
+
+      expect(result.rewardWithheld).toBe(false);
+      expect(result.xpEarned).toBeGreaterThan(0);
+      expect(result.currentStreak).toBe(1);
+    });
+
+    it('una recurrente recién creada sí paga: su ocurrencia ya estaba programada', async () => {
+      const { owner, project } = await setup('constante');
+      const task = await activities.createActivity(project.id, {
+        title: 'Diaria nueva',
+        activityType: ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY },
+      });
+
+      const result = await activities.completeActivity(project.id, task.id, owner.id, {});
+
+      expect(result.rewardWithheld).toBe(false);
+      expect(result.xpEarned).toBeGreaterThan(0);
+    });
+
+    it('mover una tarea en el tablero registra cuándo cambió de estado', async () => {
+      const { owner, project } = await setup('tablero');
+      const task = await activities.createActivity(project.id, {
+        title: 'En curso',
+        activityType: ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY },
+      });
+      await activities.getTodayActivities(project.id);
+
+      const before = (await dataSource.query(
+        `SELECT status_changed_at FROM activity_logs WHERE activity_id = $1`,
+        [task.id],
+      )) as { status_changed_at: Date | null }[];
+      await activities.updateActivityStatus(project.id, task.id, owner.id, { status: LogStatus.IN_PROGRESS });
+      const after = (await dataSource.query(
+        `SELECT status, status_changed_at FROM activity_logs WHERE activity_id = $1`,
+        [task.id],
+      )) as { status: string; status_changed_at: Date | null }[];
+
+      expect(before[0].status_changed_at).toBeNull();
+      expect(after[0].status).toBe('IN_PROGRESS');
+      expect(after[0].status_changed_at).not.toBeNull();
     });
   });
 });

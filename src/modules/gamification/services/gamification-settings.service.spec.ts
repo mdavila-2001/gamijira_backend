@@ -7,7 +7,17 @@ describe('GamificationSettingsService', () => {
   let dataSource: { query: ReturnType<typeof vi.fn>; transaction: ReturnType<typeof vi.fn> };
   let manager: { query: ReturnType<typeof vi.fn> };
 
-  const row = { streakBonusPerDay: '0.0500', maxStreakDays: 10, levelFactor: '0.1000' };
+  const row = {
+    streakBonusPerDay: '0.0500',
+    maxStreakDays: 10,
+    levelFactor: '0.1000',
+    coinRate: '0.5000',
+    dailyCoinCap: 200,
+    minTaskAgeMinutes: 10,
+    bossReward: 60,
+  };
+
+  const economy = { coinRate: 0.5, dailyCoinCap: 200, minTaskAgeMinutes: 10, bossReward: 60 };
 
   beforeEach(() => {
     manager = { query: vi.fn().mockResolvedValue(undefined) };
@@ -25,6 +35,10 @@ describe('GamificationSettingsService', () => {
       streakBonusPerDay: 0.05,
       maxStreakDays: 10,
       levelFactor: 0.1,
+      coinRate: 0.5,
+      dailyCoinCap: 200,
+      minTaskAgeMinutes: 10,
+      bossReward: 60,
     });
   });
 
@@ -39,27 +53,41 @@ describe('GamificationSettingsService', () => {
     expect(dataSource.query).toHaveBeenNthCalledWith(
       2,
       expect.stringContaining('ON CONFLICT (id) DO NOTHING'),
-      [0.05, 10, 0.1],
+      [0.05, 10, 0.1, 0.5, 200, 10, 60],
     );
-    expect(result).toEqual({ streakBonusPerDay: 0.05, maxStreakDays: 10, levelFactor: 0.1 });
+    expect(result).toEqual({
+      streakBonusPerDay: 0.05,
+      maxStreakDays: 10,
+      levelFactor: 0.1,
+      coinRate: 0.5,
+      dailyCoinCap: 200,
+      minTaskAgeMinutes: 10,
+      bossReward: 60,
+    });
   });
 
   it('update saves the settings without touching levels when the level factor is unchanged', async () => {
     dataSource.query.mockResolvedValue([row]);
 
-    await service.update({ streakBonusPerDay: 0.1, maxStreakDays: 5, levelFactor: 0.1 }, 'admin-1');
+    await service.update(
+      { ...economy, streakBonusPerDay: 0.1, maxStreakDays: 5, levelFactor: 0.1 },
+      'admin-1',
+    );
 
     expect(manager.query).toHaveBeenCalledTimes(1);
     expect(manager.query).toHaveBeenCalledWith(
       expect.stringContaining('UPDATE gamification_settings'),
-      [0.1, 5, 0.1, 'admin-1'],
+      [0.1, 5, 0.1, 0.5, 200, 10, 60, 'admin-1'],
     );
   });
 
   it('update recalculates every user level when the level factor changes', async () => {
     dataSource.query.mockResolvedValue([row]);
 
-    await service.update({ streakBonusPerDay: 0.05, maxStreakDays: 10, levelFactor: 0.2 }, 'admin-1');
+    await service.update(
+      { ...economy, streakBonusPerDay: 0.05, maxStreakDays: 10, levelFactor: 0.2 },
+      'admin-1',
+    );
 
     expect(manager.query).toHaveBeenCalledTimes(2);
     expect(manager.query).toHaveBeenLastCalledWith(

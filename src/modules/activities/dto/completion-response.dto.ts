@@ -12,5 +12,7 @@ export class CompletionResponseDto {
   currentLevel: number;
   levelUp: boolean;
   completedAt: Date;
+  /** true si la tarea se completó sin recompensa por ser demasiado reciente (anti-farming). */
+  rewardWithheld: boolean;
 }
 

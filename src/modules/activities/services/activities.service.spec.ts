@@ -279,6 +279,7 @@ describe('ActivitiesService', () => {
         status: LogStatus.COMPLETED,
         xpEarned: 50,
         completedAt: new Date(),
+        statusChangedAt: null,
         createdAt: new Date(),
       };
 
@@ -360,7 +361,7 @@ describe('ActivitiesService', () => {
         dueDate: '2026-11-02',
         xpReward: 50,
         isActive: true,
-        createdAt: new Date(),
+        createdAt: new Date('2026-10-30T08:00:00Z'),
         updatedAt: new Date(),
       };
 
@@ -372,6 +373,7 @@ describe('ActivitiesService', () => {
         status: LogStatus.PENDING,
         xpEarned: 0,
         completedAt: null,
+        statusChangedAt: null,
         createdAt: new Date(),
       };
 
@@ -434,7 +436,7 @@ describe('ActivitiesService', () => {
         dueDate: '2026-11-02',
         xpReward: 100,
         isActive: true,
-        createdAt: new Date(),
+        createdAt: new Date('2026-10-30T08:00:00Z'),
         updatedAt: new Date(),
       };
 
@@ -446,6 +448,7 @@ describe('ActivitiesService', () => {
         status: LogStatus.PENDING,
         xpEarned: 0,
         completedAt: null,
+        statusChangedAt: null,
         createdAt: new Date(),
       };
 

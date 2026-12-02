@@ -82,7 +82,15 @@ describe('GamificationCalculatorService', () => {
     });
   });
   describe('configurable rules', () => {
-    const rules = { streakBonusPerDay: 0.1, maxStreakDays: 3, levelFactor: 0.2 };
+    const rules = {
+      streakBonusPerDay: 0.1,
+      maxStreakDays: 3,
+      levelFactor: 0.2,
+      coinRate: 0.5,
+      dailyCoinCap: 200,
+      minTaskAgeMinutes: 10,
+      bossReward: 60,
+    };
 
     it('applies the configured streak bonus and caps it at maxStreakDays', () => {
       expect(calculator.calculateMultiplier(2, rules)).toBe(1.2);

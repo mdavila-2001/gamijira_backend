@@ -57,6 +57,26 @@ export class UpdateGamificationSettingsDto {
   @Min(0.01, { message: 'El factor de nivel debe ser al menos 0.01.' })
   @Max(1, { message: 'El factor de nivel no puede superar 1.' })
   levelFactor: number;
+
+  @IsNumber({ maxDecimalPlaces: 4 }, { message: 'Las monedas por XP deben ser un número válido.' })
+  @Min(0, { message: 'Las monedas por XP no pueden ser negativas.' })
+  @Max(5, { message: 'Las monedas por XP no pueden superar 5.' })
+  coinRate: number;
+
+  @IsInt({ message: 'El tope diario de monedas debe ser un número entero.' })
+  @Min(0, { message: 'El tope diario de monedas no puede ser negativo.' })
+  @Max(10000, { message: 'El tope diario de monedas no puede superar 10000.' })
+  dailyCoinCap: number;
+
+  @IsInt({ message: 'La edad mínima de una tarea debe ser un número entero de minutos.' })
+  @Min(0, { message: 'La edad mínima de una tarea no puede ser negativa.' })
+  @Max(1440, { message: 'La edad mínima de una tarea no puede superar 1440 minutos.' })
+  minTaskAgeMinutes: number;
+
+  @IsInt({ message: 'La recompensa del Boss debe ser un número entero.' })
+  @Min(0, { message: 'La recompensa del Boss no puede ser negativa.' })
+  @Max(5000, { message: 'La recompensa del Boss no puede superar 5000.' })
+  bossReward: number;
 }
 
 export class AdminSearchQueryDto {

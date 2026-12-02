@@ -159,6 +159,7 @@ describe('ActivitiesController', () => {
         currentLevel: 2,
         levelUp: true,
         completedAt: new Date(),
+        rewardWithheld: false,
       };
 
       service.completeActivity.mockResolvedValue(mockResponse);

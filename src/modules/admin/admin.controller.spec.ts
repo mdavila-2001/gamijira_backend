@@ -42,7 +42,15 @@ describe('AdminController', () => {
     await controller.updateActivityXp('a1', { xpReward: 120 });
     expect(activities.updateXp).toHaveBeenCalledWith('a1', 120);
 
-    const dto = { streakBonusPerDay: 0.1, maxStreakDays: 5, levelFactor: 0.2 };
+    const dto = {
+      streakBonusPerDay: 0.1,
+      maxStreakDays: 5,
+      levelFactor: 0.2,
+      coinRate: 0.5,
+      dailyCoinCap: 200,
+      minTaskAgeMinutes: 10,
+      bossReward: 60,
+    };
     await controller.updateSettings('admin', dto);
     expect(settings.update).toHaveBeenCalledWith(dto, 'admin');
 
