@@ -124,6 +124,7 @@ describe('AuthService', () => {
         totalXp: 100,
         currentLevel: 2,
         currentStreak: 4,
+        coinBalance: 25,
         isActive: true,
       };
 
@@ -153,6 +154,7 @@ describe('AuthService', () => {
           totalXp: 100,
           currentLevel: 2,
           currentStreak: 4,
+          coinBalance: 25,
         },
       });
       expect(result.user).not.toHaveProperty('password_hash');
@@ -172,6 +174,7 @@ describe('AuthService', () => {
         totalXp: 0,
         currentLevel: 1,
         currentStreak: 0,
+        coinBalance: 25,
         isActive: true,
       };
 
@@ -198,6 +201,7 @@ describe('AuthService', () => {
           totalXp: authenticatedUser.totalXp,
           currentLevel: authenticatedUser.currentLevel,
           currentStreak: authenticatedUser.currentStreak,
+          coinBalance: authenticatedUser.coinBalance,
         },
       });
     });

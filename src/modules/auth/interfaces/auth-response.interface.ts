@@ -12,6 +12,7 @@ export interface AuthUserResponse {
   totalXp: number;
   currentLevel: number;
   currentStreak: number;
+  coinBalance: number;
 }
 
 export interface AuthResponse {

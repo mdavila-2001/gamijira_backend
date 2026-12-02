@@ -141,6 +141,7 @@ describe('UsersService', () => {
         total_xp: 50,
         current_level: 2,
         current_streak: 3,
+        coin_balance: 25,
         is_active: true,
       };
 
@@ -164,6 +165,7 @@ describe('UsersService', () => {
         totalXp: 50,
         currentLevel: 2,
         currentStreak: 3,
+        coinBalance: 25,
         isActive: true,
       });
     });

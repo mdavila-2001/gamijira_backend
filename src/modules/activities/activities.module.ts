@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ProjectRoleGuard } from '../../common/guards/project-role.guard.js';
+import { EconomyModule } from '../economy/economy.module.js';
 import { GamificationModule } from '../gamification/gamification.module.js';
 import { ProjectMember } from '../projects/entities/project-member.entity.js';
 import { ActivitiesController } from './activities.controller.js';
@@ -14,6 +15,7 @@ import { RecurrenceEvaluatorService } from './services/recurrence-evaluator.serv
   imports: [
     TypeOrmModule.forFeature([Activity, ActivityLog, ProjectMember]),
     GamificationModule,
+    EconomyModule,
   ],
   controllers: [ActivitiesController, MyActivitiesController],
   providers: [ActivitiesService, RecurrenceEvaluatorService, ProjectRoleGuard],

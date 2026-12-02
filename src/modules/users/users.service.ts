@@ -45,6 +45,7 @@ export interface AuthenticatedUserResponse {
   totalXp: number;
   currentLevel: number;
   currentStreak: number;
+  coinBalance: number;
   isActive: boolean;
 }
 
@@ -141,6 +142,7 @@ export class UsersService {
       totalXp: Number(record.total_xp),
       currentLevel: Number(record.current_level),
       currentStreak: Number(record.current_streak ?? 0),
+      coinBalance: Number(record.coin_balance ?? 0),
       isActive: Boolean(record.is_active),
     };
   }

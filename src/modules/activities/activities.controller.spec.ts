@@ -159,7 +159,10 @@ describe('ActivitiesController', () => {
         currentLevel: 2,
         levelUp: true,
         completedAt: new Date(),
+        beneficiaryUserId: 'user-1',
         rewardWithheld: false,
+        coinsEarned: 55,
+        coinBalance: 55,
       };
 
       service.completeActivity.mockResolvedValue(mockResponse);

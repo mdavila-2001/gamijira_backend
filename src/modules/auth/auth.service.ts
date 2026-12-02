@@ -47,6 +47,7 @@ export class AuthService {
         totalXp: user.totalXp,
         currentLevel: user.currentLevel,
         currentStreak: user.currentStreak,
+        coinBalance: user.coinBalance,
       },
     };
   }

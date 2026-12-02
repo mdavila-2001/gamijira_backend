@@ -1,13 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ActivityType } from '../src/common/enums/activity-type.enum.js';
 import { LogStatus } from '../src/common/enums/log-status.enum.js';
 import { ProjectRole } from '../src/common/enums/project-role.enum.js';
 import { RecurrenceFrequency } from '../src/common/enums/recurrence-frequency.enum.js';
+import { CoinTransaction } from '../src/modules/economy/entities/coin-transaction.entity.js';
+import { CoinTransactionType } from '../src/modules/economy/entities/coin-transaction.entity.js';
 import { ActivityLog } from '../src/modules/activities/entities/activity-log.entity.js';
 import { Activity } from '../src/modules/activities/entities/activity.entity.js';
 import { ActivitiesService } from '../src/modules/activities/services/activities.service.js';
 import { RecurrenceEvaluatorService } from '../src/modules/activities/services/recurrence-evaluator.service.js';
+import { WalletService } from '../src/modules/economy/wallet.service.js';
 import { GamificationCalculatorService } from '../src/modules/gamification/services/gamification-calculator.service.js';
 import { GamificationSettingsRecord } from '../src/modules/gamification/entities/gamification-settings.entity.js';
 import { XpAdjustment } from '../src/modules/gamification/entities/xp-adjustment.entity.js';
@@ -25,6 +29,7 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
   let dataSource: DataSource;
   let reports: ReportsService;
   let activities: ActivitiesService;
+  let wallet: WalletService;
 
   let projectId: string;
   let ana: User;
@@ -62,18 +67,21 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
         ActivityLog,
         GamificationSettingsRecord,
         XpAdjustment,
+        CoinTransaction,
       ],
       synchronize: true,
       dropSchema: true,
     });
     await dataSource.initialize();
 
+    wallet = new WalletService(dataSource);
     activities = new ActivitiesService(
       dataSource.getRepository(Activity),
       dataSource,
       new RecurrenceEvaluatorService(),
       new GamificationCalculatorService(),
       new GamificationSettingsService(dataSource),
+      wallet,
     );
     reports = new ReportsService(dataSource, activities);
 
@@ -556,6 +564,171 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       expect(before[0].status_changed_at).toBeNull();
       expect(after[0].status).toBe('IN_PROGRESS');
       expect(after[0].status_changed_at).not.toBeNull();
+    });
+  });
+  describe('economía: monedas, libro y concurrencia', () => {
+    const newUser = async (name: string) => createUser(name);
+
+    const ledgerSum = async (userId: string): Promise<number> =>
+      Number(
+        (
+          await dataSource.query(
+            `SELECT COALESCE(SUM(amount), 0)::int AS s FROM coin_transactions WHERE user_id = $1`,
+            [userId],
+          )
+        )[0].s,
+      );
+    const balanceOf = async (userId: string): Promise<number> =>
+      Number((await dataSource.query(`SELECT coin_balance FROM users WHERE id = $1`, [userId]))[0].coin_balance);
+    const ledgerRows = async (userId: string): Promise<number> =>
+      Number(
+        (await dataSource.query(`SELECT COUNT(*)::int AS c FROM coin_transactions WHERE user_id = $1`, [userId]))[0].c,
+      );
+
+    const projectFor = async (owner: User) => {
+      const project = await dataSource
+        .getRepository(Project)
+        .save({ name: `Proyecto ${owner.username}`, description: null, ownerId: owner.id });
+      await dataSource
+        .getRepository(ProjectMember)
+        .save({ projectId: project.id, userId: owner.id, role: ProjectRole.OWNER });
+      return project;
+    };
+    const recurring = async (projectId: string, title: string, xpReward = 100) => {
+      const a = await dataSource.getRepository(Activity).save({
+        projectId,
+        assignedTo: null,
+        title,
+        activityType: ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY },
+        xpReward,
+      });
+      return a;
+    };
+
+    it('el libro cuadra con el saldo y un gasto sin saldo falla sin dejar rastro', async () => {
+      const user = await newUser('contable');
+
+      await dataSource.transaction(async (m) => {
+        await wallet.credit(m, user.id, 100, CoinTransactionType.EARN_TASK, null);
+        await wallet.debit(m, user.id, 30, CoinTransactionType.SPEND_SHOP, null);
+      });
+      await expect(
+        dataSource.transaction((m) => wallet.debit(m, user.id, 500, CoinTransactionType.SPEND_SHOP, null)),
+      ).rejects.toThrow(/monedas suficientes/);
+
+      expect(await balanceOf(user.id)).toBe(70);
+      expect(await ledgerSum(user.id)).toBe(70);
+      expect(await ledgerRows(user.id)).toBe(2);
+    });
+
+    it('dos gastos simultáneos con saldo para uno: uno pasa, el otro falla, y el saldo nunca es negativo', async () => {
+      const user = await newUser('doblegasto');
+      await dataSource.transaction((m) => wallet.credit(m, user.id, 150, CoinTransactionType.EARN_TASK, null));
+
+      const attempts = await Promise.allSettled([
+        dataSource.transaction((m) => wallet.debit(m, user.id, 150, CoinTransactionType.SPEND_SHOP, randomUUID())),
+        dataSource.transaction((m) => wallet.debit(m, user.id, 150, CoinTransactionType.SPEND_SHOP, randomUUID())),
+      ]);
+
+      const outcome = attempts.map((a) => (a.status === 'fulfilled' ? 'ok' : String((a.reason as Error).message)));
+      expect(outcome.filter((o) => o === 'ok'), `resultados: ${JSON.stringify(outcome)}`).toHaveLength(1);
+      expect(outcome.filter((o) => o !== 'ok')).toHaveLength(1);
+      expect(await balanceOf(user.id)).toBe(0);
+      expect(await ledgerSum(user.id)).toBe(0);
+      expect(await ledgerRows(user.id)).toBe(2);
+    });
+
+    it('completar una recurrente paga floor(XP × tasa) monedas y deja un movimiento enlazado a la ocurrencia', async () => {
+      const user = await newUser('cobrador');
+      const project = await projectFor(user);
+      const task = await recurring(project.id, 'Diaria con monedas', 100);
+
+      const result = await activities.completeActivity(project.id, task.id, user.id, {});
+
+      // 100 XP base con racha 1 → 105 XP; tasa 0,5 → 52 monedas
+      expect(result.xpEarned).toBe(105);
+      expect(result.coinsEarned).toBe(52);
+      expect(result.coinBalance).toBe(52);
+      expect(await balanceOf(user.id)).toBe(52);
+      expect(await ledgerSum(user.id)).toBe(52);
+      const row = (await dataSource.query(
+        `SELECT type, reference_id, balance_after FROM coin_transactions WHERE user_id = $1`,
+        [user.id],
+      )) as { type: string; reference_id: string; balance_after: number }[];
+      expect(row).toEqual([{ type: 'EARN_TASK', reference_id: result.logId, balance_after: 52 }]);
+    });
+
+    it('una tarea única recién creada no paga monedas ni deja movimientos', async () => {
+      const user = await newUser('exprés');
+      const project = await projectFor(user);
+      const task = await activities.createActivity(project.id, {
+        title: 'Al instante',
+        activityType: ActivityType.ONCE,
+        dueDate: utcDay(0),
+      });
+
+      const result = await activities.completeActivity(project.id, task.id, user.id, {});
+
+      expect(result).toMatchObject({ rewardWithheld: true, coinsEarned: 0, coinBalance: 0 });
+      expect(await ledgerRows(user.id)).toBe(0);
+    });
+
+    it('el tope diario recorta lo ganado y no paga más allá', async () => {
+      const user = await newUser('topado');
+      const project = await projectFor(user);
+      await dataSource.query(`UPDATE gamification_settings SET daily_coin_cap = 60 WHERE id = 1`);
+      try {
+        const first = await recurring(project.id, 'Primera', 100);
+        const second = await recurring(project.id, 'Segunda', 100);
+        const third = await recurring(project.id, 'Tercera', 100);
+
+        const r1 = await activities.completeActivity(project.id, first.id, user.id, {});
+        const r2 = await activities.completeActivity(project.id, second.id, user.id, {});
+        const r3 = await activities.completeActivity(project.id, third.id, user.id, {});
+
+        expect(r1.coinsEarned).toBe(52); // lo que tocaba
+        expect(r2.coinsEarned).toBe(8); // solo quedaban 8 del tope de 60
+        expect(r3.coinsEarned).toBe(0); // tope agotado
+        expect(await balanceOf(user.id)).toBe(60);
+        expect(await ledgerSum(user.id)).toBe(60);
+        expect(await ledgerRows(user.id)).toBe(2); // la tercera no escribe movimiento
+      } finally {
+        await dataSource.query(`UPDATE gamification_settings SET daily_coin_cap = 200 WHERE id = 1`);
+      }
+    });
+
+    it('completar dos veces a la vez la misma ocurrencia: un 200, un 409 y una sola fila en el libro', async () => {
+      const user = await newUser('doblecaja');
+      const project = await projectFor(user);
+      const task = await recurring(project.id, 'Carrera', 100);
+
+      const attempts = await Promise.allSettled([
+        activities.completeActivity(project.id, task.id, user.id, {}),
+        activities.completeActivity(project.id, task.id, user.id, {}),
+      ]);
+
+      expect(attempts.filter((a) => a.status === 'fulfilled')).toHaveLength(1);
+      const rejected = attempts.find((a) => a.status === 'rejected') as PromiseRejectedResult;
+      expect(rejected.reason).toMatchObject({ status: 409 });
+      expect(await ledgerRows(user.id)).toBe(1);
+      expect(await balanceOf(user.id)).toBe(await ledgerSum(user.id));
+    });
+
+    it('getWallet devuelve el saldo y los movimientos más recientes primero', async () => {
+      const user = await newUser('billetera');
+      await dataSource.transaction(async (m) => {
+        await wallet.credit(m, user.id, 40, CoinTransactionType.EARN_TASK, null);
+        await wallet.credit(m, user.id, 10, CoinTransactionType.EARN_QUEST, null);
+      });
+
+      const summary = await wallet.getWallet(user.id, 5);
+
+      expect(summary.coinBalance).toBe(50);
+      expect(summary.transactions.map((t) => [t.amount, t.balanceAfter])).toEqual([
+        [10, 50],
+        [40, 40],
+      ]);
     });
   });
 });

@@ -92,6 +92,7 @@ describe('AuthController', () => {
           totalXp: 0,
           currentLevel: 1,
           currentStreak: 0,
+          coinBalance: 25,
         },
       };
 

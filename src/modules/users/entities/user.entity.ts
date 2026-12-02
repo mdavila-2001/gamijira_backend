@@ -1,4 +1,5 @@
 import {
+  Check,
   Column,
   CreateDateColumn,
   Entity,
@@ -7,6 +8,7 @@ import {
 } from 'typeorm';
 import { SystemRole } from '../../../common/enums/system-role.enum.js';
 
+@Check('chk_users_coin_balance_nonneg', '"coin_balance" >= 0')
 @Entity({ name: 'users' })
 export class User {
   @PrimaryGeneratedColumn('uuid')
@@ -46,6 +48,10 @@ export class User {
 
   @Column({ name: 'current_level', type: 'int', default: 1 })
   currentLevel: number;
+
+  /** Saldo de monedas; es la suma de `coin_transactions` y nunca baja de 0. */
+  @Column({ name: 'coin_balance', type: 'int', default: 0 })
+  coinBalance: number;
 
   @Column({ name: 'current_streak', type: 'int', default: 0 })
   currentStreak: number;

@@ -16,6 +16,9 @@ import { RecurrenceFrequency } from '../../../common/enums/recurrence-frequency.
 import { SystemRole } from '../../../common/enums/system-role.enum.js';
 import { GamificationCalculatorService } from '../../gamification/services/gamification-calculator.service.js';
 import { isRewardEligible, withheldProgress } from '../../gamification/rules/reward.rules.js';
+import { coinsForCompletion } from '../../economy/economy.rules.js';
+import { CoinTransactionType } from '../../economy/entities/coin-transaction.entity.js';
+import { WalletService } from '../../economy/wallet.service.js';
 import { GamificationSettingsService } from '../../gamification/services/gamification-settings.service.js';
 import { ProjectMember } from '../../projects/entities/project-member.entity.js';
 import { User } from '../../users/entities/user.entity.js';
@@ -58,6 +61,7 @@ export class ActivitiesService {
     private readonly recurrenceEvaluator: RecurrenceEvaluatorService,
     private readonly gamificationCalculator: GamificationCalculatorService,
     private readonly gamificationSettings: GamificationSettingsService,
+    private readonly wallet: WalletService,
   ) {}
 
   async createActivity(
@@ -386,12 +390,31 @@ export class ActivitiesService {
       await manager.save(ActivityLog, log);
 
       // Sin recompensa el usuario no cambia: tampoco avanza la racha.
+      let coinsEarned = 0;
+      let coinBalance = user.coinBalance;
       if (rewarded) {
         user.totalXp = progress.newTotalXp;
         user.currentLevel = progress.newLevel;
         user.currentStreak = progress.newStreak;
         user.lastCompletedDate = targetDate;
         await manager.save(User, user);
+
+        // Mismas transacción y bloqueo que el XP: el libro y el saldo nunca se desfasan.
+        coinsEarned = coinsForCompletion({
+          earnedXp: progress.earnedXp,
+          coinRate: settings.coinRate,
+          earnedToday: await this.wallet.earnedToday(manager, beneficiaryUserId, this.getTodayIsoString()),
+          dailyCap: settings.dailyCoinCap,
+        });
+        if (coinsEarned > 0) {
+          coinBalance = await this.wallet.credit(
+            manager,
+            beneficiaryUserId,
+            coinsEarned,
+            CoinTransactionType.EARN_TASK,
+            log.id,
+          );
+        }
       }
 
       return {
@@ -406,7 +429,10 @@ export class ActivitiesService {
         currentLevel: user.currentLevel,
         levelUp: progress.levelUp,
         completedAt: log.completedAt,
+        beneficiaryUserId,
         rewardWithheld: !rewarded,
+        coinsEarned,
+        coinBalance,
       };
     });
   }
@@ -476,27 +502,38 @@ export class ActivitiesService {
     beneficiaryUserId: string,
     targetDate: string,
   ): Promise<ActivityLog> {
-    const existingLog = await manager
-      .createQueryBuilder(ActivityLog, 'log')
-      .setLock('pessimistic_write')
-      .where('log.activity_id = :activityId AND log.execution_date = :targetDate', {
-        activityId,
-        targetDate,
-      })
-      .getOne();
+    const lockLog = (): Promise<ActivityLog | null> =>
+      manager
+        .createQueryBuilder(ActivityLog, 'log')
+        .setLock('pessimistic_write')
+        .where('log.activity_id = :activityId AND log.execution_date = :targetDate', {
+          activityId,
+          targetDate,
+        })
+        .getOne();
 
+    const existingLog = await lockLog();
     if (existingLog) {
       return existingLog;
     }
 
-    const createdLog = manager.create(ActivityLog, {
-      activityId,
-      userId: beneficiaryUserId,
-      executionDate: targetDate,
-      status: LogStatus.PENDING,
-      xpEarned: 0,
-    });
-    return manager.save(ActivityLog, createdLog);
+    // Dos peticiones a la vez pueden llegar aquí sin registro: un INSERT normal haría que
+    // la perdedora chocara con la restricción única (500). Con ON CONFLICT DO NOTHING la
+    // perdedora no falla y, al volver a leer con bloqueo, espera al ganador y ve su estado.
+    await manager.query(
+      `
+      INSERT INTO activity_logs (activity_id, user_id, execution_date, status)
+      VALUES ($1, $2, $3, 'PENDING')
+      ON CONFLICT (activity_id, execution_date) DO NOTHING;
+      `,
+      [activityId, beneficiaryUserId, targetDate],
+    );
+
+    const lockedLog = await lockLog();
+    if (!lockedLog) {
+      throw new NotFoundException(GAMIFICATION_MESSAGES.ACTIVITY_NOT_IN_PROJECT);
+    }
+    return lockedLog;
   }
 
   private async lockUserRecord(manager: EntityManager, userId: string): Promise<User> {

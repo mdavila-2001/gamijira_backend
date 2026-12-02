@@ -13,6 +13,7 @@ import { ProjectRole } from '../../../common/enums/project-role.enum.js';
 import { RecurrenceFrequency } from '../../../common/enums/recurrence-frequency.enum.js';
 import { SystemRole } from '../../../common/enums/system-role.enum.js';
 import { DEFAULT_GAMIFICATION_SETTINGS } from '../../gamification/interfaces/gamification-settings.interface.js';
+import { WalletService } from '../../economy/wallet.service.js';
 import { GamificationCalculatorService } from '../../gamification/services/gamification-calculator.service.js';
 import { GamificationSettingsService } from '../../gamification/services/gamification-settings.service.js';
 import { ProjectMember } from '../../projects/entities/project-member.entity.js';
@@ -40,6 +41,10 @@ describe('ActivitiesService', () => {
   };
   let gamificationCalculator: GamificationCalculatorService;
   let gamificationSettings: { get: ReturnType<typeof vi.fn> };
+  let wallet: {
+    earnedToday: ReturnType<typeof vi.fn>;
+    credit: ReturnType<typeof vi.fn>;
+  };
 
   const projectId = '123e4567-e89b-12d3-a456-426614174000';
   const assignedUserId = '987fcdeb-51a2-43f7-9876-543210987654';
@@ -59,6 +64,10 @@ describe('ActivitiesService', () => {
     };
     gamificationCalculator = new GamificationCalculatorService();
     gamificationSettings = { get: vi.fn().mockResolvedValue(DEFAULT_GAMIFICATION_SETTINGS) };
+    wallet = {
+      earnedToday: vi.fn().mockResolvedValue(0),
+      credit: vi.fn().mockImplementation((_m, _u, amount: number) => Promise.resolve(amount)),
+    };
 
     service = new ActivitiesService(
       activityRepository as unknown as Repository<Activity>,
@@ -66,6 +75,7 @@ describe('ActivitiesService', () => {
       recurrenceEvaluator as unknown as RecurrenceEvaluatorService,
       gamificationCalculator,
       gamificationSettings as unknown as GamificationSettingsService,
+      wallet as unknown as WalletService,
     );
   });
 
@@ -390,6 +400,7 @@ describe('ActivitiesService', () => {
         totalXp: 0,
         currentLevel: 1,
         currentStreak: 0,
+        coinBalance: 0,
         lastCompletedDate: null,
         isActive: true,
         createdAt: new Date(),
@@ -465,6 +476,7 @@ describe('ActivitiesService', () => {
         totalXp: 90,
         currentLevel: 1,
         currentStreak: 1,
+        coinBalance: 0,
         lastCompletedDate: '2026-11-01',
         isActive: true,
         createdAt: new Date(),
@@ -521,6 +533,126 @@ describe('ActivitiesService', () => {
         currentLevel: 2,
         currentStreak: 2,
       }));
+    });
+  });
+
+  describe('completeActivity: monedas', () => {
+    const activityId = 'act-coins';
+
+    /** Arma una completación de una recurrente de 100 XP con racha 1 (paga 110 XP) y devuelve el resultado. */
+    const complete = async (
+      overrides: { activityType?: ActivityType; createdAt?: Date; coinBalance?: number } = {},
+    ) => {
+      const activity: Activity = {
+        id: activityId,
+        projectId,
+        assignedTo: null,
+        title: 'Con monedas',
+        description: null,
+        activityType: overrides.activityType ?? ActivityType.RECURRING,
+        recurrencePattern: { freq: RecurrenceFrequency.DAILY },
+        dueDate: null,
+        xpReward: 100,
+        isActive: true,
+        createdAt: overrides.createdAt ?? new Date('2026-10-30T08:00:00Z'),
+        updatedAt: new Date(),
+      };
+      const log: ActivityLog = {
+        id: 'log-coins',
+        activityId,
+        userId: assignedUserId,
+        executionDate: '2026-11-02',
+        status: LogStatus.PENDING,
+        xpEarned: 0,
+        completedAt: null,
+        statusChangedAt: null,
+        createdAt: new Date(),
+      };
+      const user: User = {
+        id: assignedUserId,
+        email: 'u@t.l',
+        username: 'u',
+        passwordHash: 'h',
+        firstName: 'U',
+        middleName: null,
+        paternalSurname: 'T',
+        maternalSurname: null,
+        systemRole: SystemRole.USER,
+        totalXp: 90,
+        currentLevel: 1,
+        currentStreak: 1,
+        coinBalance: overrides.coinBalance ?? 40,
+        lastCompletedDate: '2026-11-01',
+        isActive: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      let qb = 0;
+      const manager = {
+        findOne: vi.fn().mockResolvedValue(activity),
+        createQueryBuilder: vi.fn().mockReturnValue({
+          setLock: vi.fn().mockReturnThis(),
+          where: vi.fn().mockReturnThis(),
+          getOne: vi.fn().mockImplementation(() => Promise.resolve(++qb === 1 ? log : user)),
+        }),
+        save: vi.fn().mockImplementation((_c, e) => Promise.resolve(e)),
+      } as unknown as EntityManager;
+      dataSource.transaction.mockImplementation(async (cb) => cb(manager));
+      return service.completeActivity(projectId, activityId, assignedUserId, { executionDate: '2026-11-02' });
+    };
+
+    it('paga floor(XP ganado × tasa) y devuelve el saldo que informa el monedero', async () => {
+      wallet.credit.mockResolvedValue(95);
+
+      const result = await complete();
+
+      // 100 XP base con racha 2 → 110 XP; tasa 0,5 → 55 monedas
+      expect(result).toMatchObject({
+        xpEarned: 110,
+        coinsEarned: 55,
+        coinBalance: 95,
+        rewardWithheld: false,
+        beneficiaryUserId: assignedUserId,
+      });
+      expect(wallet.credit).toHaveBeenCalledWith(
+        expect.anything(),
+        assignedUserId,
+        55,
+        'EARN_TASK',
+        'log-coins',
+      );
+    });
+
+    it('recorta lo que queda del tope diario', async () => {
+      wallet.earnedToday.mockResolvedValue(170);
+
+      const result = await complete();
+
+      expect(result.coinsEarned).toBe(30);
+      expect(wallet.credit).toHaveBeenCalledWith(expect.anything(), assignedUserId, 30, 'EARN_TASK', 'log-coins');
+    });
+
+    it('con el tope agotado no escribe ningún movimiento y deja el saldo como estaba', async () => {
+      wallet.earnedToday.mockResolvedValue(200);
+
+      const result = await complete({ coinBalance: 40 });
+
+      expect(result).toMatchObject({ coinsEarned: 0, coinBalance: 40 });
+      expect(wallet.credit).not.toHaveBeenCalled();
+    });
+
+    it('una tarea única recién creada no paga ni toca el monedero', async () => {
+      const result = await complete({ activityType: ActivityType.ONCE, createdAt: new Date() });
+
+      expect(result).toMatchObject({ rewardWithheld: true, xpEarned: 0, coinsEarned: 0 });
+      expect(wallet.earnedToday).not.toHaveBeenCalled();
+      expect(wallet.credit).not.toHaveBeenCalled();
+    });
+
+    it('si el monedero falla, la transacción entera se propaga y no se devuelve éxito', async () => {
+      wallet.credit.mockRejectedValue(new Error('db caída'));
+
+      await expect(complete()).rejects.toThrow('db caída');
     });
   });
 

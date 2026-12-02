@@ -83,6 +83,7 @@ describe('UsersRepository', () => {
         total_xp: 0,
         current_level: 1,
         current_streak: 0,
+        coin_balance: 25,
         is_active: true,
       };
 

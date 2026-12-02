@@ -1,6 +1,7 @@
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { ActivityLog } from '../modules/activities/entities/activity-log.entity.js';
 import { Activity } from '../modules/activities/entities/activity.entity.js';
+import { CoinTransaction } from '../modules/economy/entities/coin-transaction.entity.js';
 import { GamificationSettingsRecord } from '../modules/gamification/entities/gamification-settings.entity.js';
 import { XpAdjustment } from '../modules/gamification/entities/xp-adjustment.entity.js';
 import { ProjectMember } from '../modules/projects/entities/project-member.entity.js';
@@ -25,6 +26,7 @@ export const getTypeOrmConfig = (): TypeOrmModuleOptions => {
       ActivityLog,
       GamificationSettingsRecord,
       XpAdjustment,
+      CoinTransaction,
     ],
     synchronize: process.env.NODE_ENV !== 'production',
     logging: process.env.NODE_ENV === 'development',
