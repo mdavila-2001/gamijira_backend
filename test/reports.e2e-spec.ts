@@ -1074,4 +1074,137 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       expect(left[0].quantity).toBe(1);
     });
   });
+
+  describe('Recompensas reales autogestionadas', () => {
+    const fundUser = async (userId: string, amount: number): Promise<void> => {
+      await dataSource.transaction((m) => wallet.credit(m, userId, amount, CoinTransactionType.ADMIN_ADJUST, null));
+    };
+    const ledger = async (userId: string): Promise<[number, number]> => {
+      const r = (await dataSource.query(
+        `SELECT u.coin_balance::int AS b, COALESCE((SELECT SUM(amount) FROM coin_transactions WHERE user_id = u.id), 0)::int AS s FROM users u WHERE u.id = $1`,
+        [userId],
+      )) as { b: number; s: number }[];
+      return [r[0].b, r[0].s];
+    };
+    const spendRows = async (userId: string): Promise<{ amount: number; reference_id: string }[]> =>
+      (await dataSource.query(`SELECT amount, reference_id FROM coin_transactions WHERE user_id = $1 AND type = 'SPEND_SHOP' ORDER BY created_at`, [userId])) as {
+        amount: number;
+        reference_id: string;
+      }[];
+
+    it('crear una recompensa propia: aparece solo en la tienda de su dueño', async () => {
+      const owner = await createUser('duenorecompensa');
+      const other = await createUser('otrorecompensa');
+
+      const reward = await shop.createCustomReward(owner.id, '  Tarde de cine  ', 150);
+
+      expect(reward).toMatchObject({ name: 'Tarde de cine', price: 150, category: 'CUSTOM', scope: 'USER_CUSTOM', code: null });
+      expect((await shop.getShop(owner.id)).items.some((i) => i.id === reward.id)).toBe(true);
+      expect((await shop.getShop(other.id)).items.some((i) => i.id === reward.id)).toBe(false);
+    });
+
+    it('canjear la propia es repetible, descuenta, no toca el inventario y el libro cuadra con el id del artículo', async () => {
+      const user = await createUser('canjeador');
+      await fundUser(user.id, 400);
+      const reward = await shop.createCustomReward(user.id, 'Helado grande', 100);
+
+      const first = await shop.purchase(user.id, reward.id);
+      const second = await shop.purchase(user.id, reward.id);
+
+      expect(first).toMatchObject({ itemId: reward.id, coinBalance: 300, entry: null });
+      expect(second.coinBalance).toBe(200);
+      expect(await spendRows(user.id)).toEqual([
+        { amount: -100, reference_id: reward.id },
+        { amount: -100, reference_id: reward.id },
+      ]);
+      expect((await shop.getShop(user.id)).inventory).toEqual([]);
+      const [balance, sum] = await ledger(user.id);
+      expect(balance).toBe(sum);
+    });
+
+    it('un canje no otorga XP ni cambia el nivel o la racha', async () => {
+      const user = await createUser('sinxp');
+      await fundUser(user.id, 200);
+      const reward = await shop.createCustomReward(user.id, 'Siesta larga', 50);
+      const before = (await dataSource.query(`SELECT total_xp, current_level, current_streak FROM users WHERE id = $1`, [user.id])) as unknown[];
+
+      await shop.purchase(user.id, reward.id);
+
+      const after = (await dataSource.query(`SELECT total_xp, current_level, current_streak FROM users WHERE id = $1`, [user.id])) as unknown[];
+      expect(after).toEqual(before);
+    });
+
+    it('sin saldo el canje falla con 409 y no deja rastro', async () => {
+      const user = await createUser('sinsaldo');
+      const reward = await shop.createCustomReward(user.id, 'Cena fuera', 500);
+      await expect(shop.purchase(user.id, reward.id)).rejects.toMatchObject({ status: 409 });
+      expect(await spendRows(user.id)).toEqual([]);
+    });
+
+    it('otro usuario no puede canjear ni borrar la recompensa ajena (404) y no se altera nada', async () => {
+      const owner = await createUser('propietario');
+      const intruder = await createUser('intruso');
+      await fundUser(intruder.id, 1000);
+      const reward = await shop.createCustomReward(owner.id, 'Mi viaje', 300);
+
+      await expect(shop.purchase(intruder.id, reward.id)).rejects.toMatchObject({ status: 404 });
+      await expect(shop.deleteCustomReward(intruder.id, reward.id)).rejects.toMatchObject({ status: 404 });
+      await expect(shop.setEquipped(intruder.id, reward.id, true)).rejects.toMatchObject({ status: 404 });
+
+      expect(await spendRows(intruder.id)).toEqual([]);
+      expect((await ledger(intruder.id))[0]).toBe(1000);
+      expect((await shop.getShop(owner.id)).items.some((i) => i.id === reward.id)).toBe(true);
+    });
+
+    it('borrar es lógico: desaparece de la tienda, no se puede canjear, y el historial del libro se conserva', async () => {
+      const user = await createUser('borrador');
+      await fundUser(user.id, 300);
+      const reward = await shop.createCustomReward(user.id, 'Día libre', 100);
+      await shop.purchase(user.id, reward.id);
+
+      await shop.deleteCustomReward(user.id, reward.id);
+
+      expect((await shop.getShop(user.id)).items.some((i) => i.id === reward.id)).toBe(false);
+      await expect(shop.purchase(user.id, reward.id)).rejects.toMatchObject({ status: 409 });
+      await expect(shop.deleteCustomReward(user.id, reward.id)).rejects.toMatchObject({ status: 404 });
+      expect(await spendRows(user.id)).toEqual([{ amount: -100, reference_id: reward.id }]);
+      const row = (await dataSource.query(`SELECT is_active FROM shop_items WHERE id = $1`, [reward.id])) as { is_active: boolean }[];
+      expect(row[0].is_active).toBe(false);
+    });
+
+    it('validaciones: título corto 400, precio fuera de rango 400, y la 16.ª activa 409 (borrar una libera cupo)', async () => {
+      const user = await createUser('validador');
+      await expect(shop.createCustomReward(user.id, 'ab', 100)).rejects.toMatchObject({ status: 400 });
+      await expect(shop.createCustomReward(user.id, 'Válida', 19)).rejects.toMatchObject({ status: 400 });
+      await expect(shop.createCustomReward(user.id, 'Válida', 5001)).rejects.toMatchObject({ status: 400 });
+
+      const created = [];
+      for (let i = 0; i < 15; i += 1) created.push(await shop.createCustomReward(user.id, `Recompensa ${i}`, 20));
+      await expect(shop.createCustomReward(user.id, 'Una de más', 20)).rejects.toMatchObject({ status: 409 });
+
+      await shop.deleteCustomReward(user.id, created[0].id);
+      await expect(shop.createCustomReward(user.id, 'Ahora sí', 20)).resolves.toMatchObject({ name: 'Ahora sí' });
+    });
+
+    it('crear varias a la vez no pasa de 15 activas', async () => {
+      const user = await createUser('carreracrear');
+      for (let i = 0; i < 13; i += 1) await shop.createCustomReward(user.id, `Base ${i}`, 20);
+
+      const attempts = await Promise.allSettled(Array.from({ length: 4 }, (_, i) => shop.createCustomReward(user.id, `Carrera ${i}`, 20)));
+
+      expect(attempts.filter((a) => a.status === 'fulfilled')).toHaveLength(2);
+      const n = (await dataSource.query(`SELECT COUNT(*)::int AS n FROM shop_items WHERE owner_user_id = $1 AND is_active`, [user.id])) as { n: number }[];
+      expect(n[0].n).toBe(15);
+    });
+
+    it('la base impide un artículo de sistema con dueño y uno propio sin dueño', async () => {
+      const user = await createUser('constraint');
+      await expect(
+        dataSource.query(`INSERT INTO shop_items (code, name, category, price, effect_key, scope, owner_user_id) VALUES ('X1', 'x', 'TITLE', 10, 't', 'SYSTEM', $1)`, [user.id]),
+      ).rejects.toThrow();
+      await expect(
+        dataSource.query(`INSERT INTO shop_items (name, category, price, effect_key, scope) VALUES ('sin dueño', 'CUSTOM', 10, 'custom', 'USER_CUSTOM')`),
+      ).rejects.toThrow();
+    });
+  });
 });

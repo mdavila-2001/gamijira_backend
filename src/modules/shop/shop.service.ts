@@ -1,10 +1,17 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { CoinTransactionType } from '../economy/entities/coin-transaction.entity.js';
 import { WalletService } from '../economy/wallet.service.js';
-import { ShopCategory } from './entities/shop-item.entity.js';
+import { ShopCategory, ShopScope } from './entities/shop-item.entity.js';
 import { SHOP_CATALOG } from './shop.catalog.js';
-import { canPurchase, isEquippable, PURCHASE_DENIAL_MESSAGES, PurchaseDenial } from './shop.rules.js';
+import {
+  canCreateCustomReward,
+  canPurchase,
+  CUSTOM_REWARD_MESSAGES,
+  isEquippable,
+  PURCHASE_DENIAL_MESSAGES,
+  PurchaseDenial,
+} from './shop.rules.js';
 
 export interface ShopItemView {
   id: string;
@@ -16,6 +23,7 @@ export interface ShopItemView {
   minLevel: number;
   maxStock: number;
   effectKey: string;
+  scope: ShopScope;
 }
 
 export interface InventoryEntry {
@@ -30,8 +38,10 @@ export interface ShopSnapshot {
 }
 
 export interface PurchaseResult {
+  itemId: string;
   coinBalance: number;
-  entry: InventoryEntry;
+  /** Fila del inventario; `null` en una recompensa propia, que se canjea sin acumularse. */
+  entry: InventoryEntry | null;
 }
 
 export const ITEM_NOT_FOUND_MESSAGE = 'El artículo no existe.';
@@ -75,7 +85,11 @@ export class ShopService implements OnModuleInit {
     const [items, inventory] = await Promise.all([
       this.dataSource.query(
         `SELECT id, code, name, description, category, price, min_level AS "minLevel", max_stock AS "maxStock", effect_key AS "effectKey"
-         FROM shop_items WHERE is_active ORDER BY category, price, name;`,
+         , scope
+         FROM shop_items
+         WHERE is_active AND (scope = 'SYSTEM' OR owner_user_id = $1)
+         ORDER BY category, price, name;`,
+        [userId],
       ) as Promise<ShopItemView[]>,
       this.dataSource.query(
         `SELECT item_id AS "itemId", quantity, is_equipped AS "isEquipped" FROM user_inventory WHERE user_id = $1 AND quantity > 0;`,
@@ -95,8 +109,9 @@ export class ShopService implements OnModuleInit {
       const user = users[0];
       if (!user) throw new NotFoundException('Usuario no encontrado.');
 
-      const item = await this.findItem(manager, itemId);
-      const owned = await this.ownedQuantity(manager, userId, itemId);
+      const item = await this.findItem(manager, itemId, userId);
+      const custom = item.scope === ShopScope.USER_CUSTOM;
+      const owned = custom ? 0 : await this.ownedQuantity(manager, userId, itemId);
       const decision = canPurchase({
         item: { ...item, isActive: item.isActive },
         coinBalance: user.coinBalance,
@@ -106,6 +121,8 @@ export class ShopService implements OnModuleInit {
       if (!decision.ok) throw this.denial(decision.reason);
 
       const coinBalance = await this.wallet.debit(manager, userId, item.price, CoinTransactionType.SPEND_SHOP, item.id);
+      // Una recompensa propia solo deja el movimiento en el libro: no entra al inventario ni da XP.
+      if (custom) return { itemId, coinBalance, entry: null };
       const rows = (await manager.query(
         `
         INSERT INTO user_inventory (user_id, item_id, quantity)
@@ -115,14 +132,14 @@ export class ShopService implements OnModuleInit {
         `,
         [userId, itemId],
       )) as InventoryEntry[];
-      return { coinBalance, entry: rows[0] };
+      return { itemId, coinBalance, entry: rows[0] };
     });
   }
 
   /** Equipa (o desequipa) un cosmético. Solo uno por categoría: equipar uno libera el anterior. */
   async setEquipped(userId: string, itemId: string, equipped: boolean): Promise<InventoryEntry[]> {
     return this.dataSource.transaction(async (manager) => {
-      const item = await this.findItem(manager, itemId);
+      const item = await this.findItem(manager, itemId, userId);
       if (!isEquippable(item.category)) throw new ConflictException(NOT_EQUIPPABLE_MESSAGE);
       if ((await this.ownedQuantity(manager, userId, itemId)) < 1) throw new ForbiddenException(NOT_OWNED_MESSAGE);
 
@@ -141,12 +158,48 @@ export class ShopService implements OnModuleInit {
     });
   }
 
-  private async findItem(manager: EntityManager, itemId: string): Promise<ItemRow> {
+  /** Crea una recompensa propia. El usuario queda bloqueado para que el tope de 15 sea exacto aun con dos peticiones a la vez. */
+  async createCustomReward(userId: string, title: string, price: number): Promise<ShopItemView> {
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query(`SELECT id FROM users WHERE id = $1 FOR UPDATE;`, [userId]);
+      const counts = (await manager.query(
+        `SELECT COUNT(*)::int AS n FROM shop_items WHERE scope = 'USER_CUSTOM' AND owner_user_id = $1 AND is_active;`,
+        [userId],
+      )) as { n: number }[];
+      const decision = canCreateCustomReward({ title, price, activeCount: Number(counts[0]?.n ?? 0) });
+      if (!decision.ok) {
+        const message = CUSTOM_REWARD_MESSAGES[decision.reason];
+        throw decision.reason === 'LIMIT_REACHED' ? new ConflictException(message) : new BadRequestException(message);
+      }
+      const rows = (await manager.query(
+        `INSERT INTO shop_items (name, description, category, price, min_level, max_stock, effect_key, scope, owner_user_id)
+         VALUES ($1, '', 'CUSTOM', $2, 1, 1, 'custom', 'USER_CUSTOM', $3)
+         RETURNING id, code, name, description, category, price, min_level AS "minLevel", max_stock AS "maxStock", effect_key AS "effectKey", scope;`,
+        [decision.title, price, userId],
+      )) as ShopItemView[];
+      return rows[0];
+    });
+  }
+
+  /** Borrado lógico: el historial del libro sigue apuntando al id. Una ajena (o ya borrada) da 404. */
+  async deleteCustomReward(userId: string, itemId: string): Promise<void> {
+    const rows = (await this.dataSource.query(
+      `UPDATE shop_items SET is_active = false
+       WHERE id = $1 AND scope = 'USER_CUSTOM' AND owner_user_id = $2 AND is_active
+       RETURNING id;`,
+      [itemId, userId],
+    )) as unknown;
+    const updated = Array.isArray(rows) && Array.isArray(rows[0]) ? rows[0] : rows;
+    if (!Array.isArray(updated) || updated.length === 0) throw new NotFoundException(ITEM_NOT_FOUND_MESSAGE);
+  }
+
+  /** Una recompensa propia ajena se trata como inexistente (404): no se revela que existe. */
+  private async findItem(manager: EntityManager, itemId: string, userId: string): Promise<ItemRow> {
     const rows = (await manager.query(
       `SELECT id, code, name, description, category, price, min_level AS "minLevel", max_stock AS "maxStock",
-              effect_key AS "effectKey", is_active AS "isActive"
-       FROM shop_items WHERE id = $1;`,
-      [itemId],
+              effect_key AS "effectKey", is_active AS "isActive", scope
+       FROM shop_items WHERE id = $1 AND (scope = 'SYSTEM' OR owner_user_id = $2);`,
+      [itemId, userId],
     )) as ItemRow[];
     if (!rows[0]) throw new NotFoundException(ITEM_NOT_FOUND_MESSAGE);
     return rows[0];
