@@ -16,6 +16,10 @@ export enum ShopCategory {
   CONSUMABLE = 'CONSUMABLE',
   PALETTE = 'PALETTE',
   TITLE = 'TITLE',
+  /** Accesorios del avatar: se equipan de a uno por tipo. */
+  HEADGEAR = 'HEADGEAR',
+  EYEWEAR = 'EYEWEAR',
+  FRAME = 'FRAME',
   /** Recompensa real definida por el propio usuario (ver `ShopScope.USER_CUSTOM`). */
   CUSTOM = 'CUSTOM',
 }

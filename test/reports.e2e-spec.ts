@@ -18,6 +18,9 @@ import { ProfileService } from '../src/modules/gamification/profile.service.js';
 import { ShopItem } from '../src/modules/shop/entities/shop-item.entity.js';
 import { UserInventory } from '../src/modules/shop/entities/user-inventory.entity.js';
 import { ShopService } from '../src/modules/shop/shop.service.js';
+import { AvatarService } from '../src/modules/avatar/avatar.service.js';
+import { ContractsService } from '../src/modules/rewards/contracts.service.js';
+import { CommitmentContract } from '../src/modules/rewards/entities/commitment-contract.entity.js';
 import { RewardClaim } from '../src/modules/rewards/entities/reward-claim.entity.js';
 import { remainingWeekDays, isoWeekRange } from '../src/modules/rewards/boss.rules.js';
 import { RewardsService } from '../src/modules/rewards/rewards.service.js';
@@ -43,6 +46,8 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
   let shop: ShopService;
   let companion: CompanionService;
   let profile: ProfileService;
+  let contracts: ContractsService;
+  let avatar: AvatarService;
 
   let projectId: string;
   let ana: User;
@@ -82,6 +87,7 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
         XpAdjustment,
         CoinTransaction,
         RewardClaim,
+        CommitmentContract,
         ShopItem,
         UserInventory,
         FocusSession,
@@ -103,6 +109,8 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
     reports = new ReportsService(dataSource, activities);
     companion = new CompanionService(dataSource, wallet, new GamificationSettingsService(dataSource));
     profile = new ProfileService(dataSource);
+    contracts = new ContractsService(dataSource, wallet);
+    avatar = new AvatarService(dataSource);
     shop = new ShopService(dataSource, wallet);
     await shop.seedCatalog();
     rewards = new RewardsService(dataSource, activities, new RecurrenceEvaluatorService(), wallet);
@@ -1513,6 +1521,237 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       // y el libro sigue cuadrando con el saldo
       const sum = transactions.reduce((a, t) => a + t.amount, 0);
       expect((await wallet.getWallet(user.id)).coinBalance).toBe(sum);
+    });
+  });
+
+  describe('Pacto de enfoque diario', () => {
+    const today = (): string => utcDay(0);
+    const fund = (userId: string, amount: number) => dataSource.transaction((m) => wallet.credit(m, userId, amount, CoinTransactionType.ADMIN_ADJUST, null));
+    const ledger = async (userId: string): Promise<[number, number]> => {
+      const r = (await dataSource.query(
+        `SELECT u.coin_balance::int AS b, COALESCE((SELECT SUM(amount) FROM coin_transactions WHERE user_id = u.id), 0)::int AS s FROM users u WHERE u.id = $1`,
+        [userId],
+      )) as { b: number; s: number }[];
+      return [r[0].b, r[0].s];
+    };
+    const rowsOfType = async (userId: string, type: string): Promise<{ amount: number; reference_id: string }[]> =>
+      (await dataSource.query(`SELECT amount, reference_id FROM coin_transactions WHERE user_id = $1 AND type = $2`, [userId, type])) as {
+        amount: number;
+        reference_id: string;
+      }[];
+
+    const world = async (name: string, habits: number) => {
+      const user = await createUser(name);
+      const project = await dataSource.getRepository(Project).save({ name: `Pacto ${name}`, description: null, ownerId: user.id });
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: user.id, role: ProjectRole.OWNER });
+      const tasks: Activity[] = [];
+      for (let i = 0; i < habits; i += 1) {
+        tasks.push(
+          await dataSource.getRepository(Activity).save({
+            projectId: project.id, assignedTo: null, title: `Hábito ${i}`, activityType: ActivityType.RECURRING,
+            recurrencePattern: { freq: RecurrenceFrequency.DAILY }, xpReward: 40,
+          }),
+        );
+      }
+      return { user, project, tasks };
+    };
+    const done = (w: { user: User; project: Project }, task: Activity) => activities.completeActivity(w.project.id, task.id, w.user.id, {});
+
+    it('sellar descuenta la apuesta, deja CONTRACT_STAKE con el id del pacto y el libro cuadra', async () => {
+      const w = await world('pactouno', 0);
+      await fund(w.user.id, 100);
+
+      const { contract: view, coinBalance } = await contracts.create(w.user.id, 40, today());
+
+      expect(coinBalance).toBe(60);
+      expect(view).toMatchObject({ stakeCoins: 40, payoutCoins: 60, targetCompletions: 3, progress: 0, status: 'ACTIVE', claimable: false });
+      expect(await rowsOfType(w.user.id, 'CONTRACT_STAKE')).toEqual([{ amount: -40, reference_id: view.id }]);
+      const [balance, sum] = await ledger(w.user.id);
+      expect([balance, sum]).toEqual([60, 60]);
+    });
+
+    it('doble apuesta, apuesta inválida y saldo insuficiente dan 409 y no dejan rastro', async () => {
+      const w = await world('pactodos', 0);
+      await fund(w.user.id, 100);
+      await expect(contracts.create(w.user.id, 41, today())).rejects.toMatchObject({ status: 409 });
+      await contracts.create(w.user.id, 40, today());
+      await expect(contracts.create(w.user.id, 80, today())).rejects.toMatchObject({ status: 409 });
+      expect((await rowsOfType(w.user.id, 'CONTRACT_STAKE')).length).toBe(1);
+
+      const poor = await world('pactopobre', 0);
+      await fund(poor.user.id, 30);
+      await expect(contracts.create(poor.user.id, 40, today())).rejects.toMatchObject({ status: 409 });
+      const n = (await dataSource.query(`SELECT COUNT(*)::int c FROM commitment_contracts WHERE user_id = $1`, [poor.user.id])) as { c: number }[];
+      expect(n[0].c).toBe(0);
+      expect((await ledger(poor.user.id))[0]).toBe(30);
+    });
+
+    it('dos pactos a la vez: uno entra y el otro recibe 409 (una sola apuesta descontada)', async () => {
+      const w = await world('pactocarrera', 0);
+      await fund(w.user.id, 200);
+      const attempts = await Promise.allSettled([contracts.create(w.user.id, 40, today()), contracts.create(w.user.id, 80, today())]);
+      expect(attempts.filter((a) => a.status === 'fulfilled')).toHaveLength(1);
+      expect((attempts.find((a) => a.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ status: 409 });
+      expect((await rowsOfType(w.user.id, 'CONTRACT_STAKE')).length).toBe(1);
+    });
+
+    it('solo cuentan las tareas completadas DESPUÉS de sellar; con 3, se cobra una vez y el libro cuadra', async () => {
+      const w = await world('pactotres', 4);
+      await fund(w.user.id, 100);
+      await done(w, w.tasks[0]); // antes de sellar: no cuenta
+      const { contract: view } = await contracts.create(w.user.id, 40, today());
+      expect(view.progress).toBe(0);
+
+      await done(w, w.tasks[1]);
+      await done(w, w.tasks[2]);
+      expect((await contracts.getToday(w.user.id, today())).contract).toMatchObject({ progress: 2, claimable: false });
+      await expect(contracts.claim(w.user.id, today())).rejects.toMatchObject({ status: 409 });
+
+      await done(w, w.tasks[3]);
+      expect((await contracts.getToday(w.user.id, today())).contract).toMatchObject({ progress: 3, claimable: true });
+      const paid = await contracts.claim(w.user.id, today());
+
+      expect(paid.coinsEarned).toBe(60);
+      expect(await rowsOfType(w.user.id, 'CONTRACT_PAYOUT')).toEqual([{ amount: 60, reference_id: view.id }]);
+      expect((await contracts.getToday(w.user.id, today())).contract).toMatchObject({ status: 'WON', claimable: false });
+      await expect(contracts.claim(w.user.id, today())).rejects.toMatchObject({ status: 409 });
+      const [balance, sum] = await ledger(w.user.id);
+      expect(balance).toBe(sum);
+    });
+
+    it('dos reclamos simultáneos: 200 y 409, una sola fila CONTRACT_PAYOUT', async () => {
+      const w = await world('pactoreclamo', 3);
+      await fund(w.user.id, 100);
+      await contracts.create(w.user.id, 80, today());
+      for (const t of w.tasks) await done(w, t);
+
+      const attempts = await Promise.allSettled([contracts.claim(w.user.id, today()), contracts.claim(w.user.id, today())]);
+
+      expect(attempts.filter((a) => a.status === 'fulfilled')).toHaveLength(1);
+      expect((attempts.find((a) => a.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ status: 409 });
+      const payouts = await rowsOfType(w.user.id, 'CONTRACT_PAYOUT');
+      expect(payouts).toHaveLength(1);
+      expect(payouts[0].amount).toBe(120);
+    });
+
+    it('las tareas recién creadas (sin recompensa) no avanzan el pacto', async () => {
+      const w = await world('pactofalso', 0);
+      await fund(w.user.id, 100);
+      await contracts.create(w.user.id, 40, today());
+      for (let i = 0; i < 3; i += 1) {
+        const fresh = await dataSource.getRepository(Activity).save({
+          projectId: w.project.id, assignedTo: null, title: `Recién ${i}`, activityType: ActivityType.ONCE, dueDate: today(), xpReward: 50,
+        });
+        const result = await activities.completeActivity(w.project.id, fresh.id, w.user.id, {});
+        expect(result.rewardWithheld).toBe(true);
+      }
+      expect((await contracts.getToday(w.user.id, today())).contract).toMatchObject({ progress: 0, claimable: false });
+      await expect(contracts.claim(w.user.id, today())).rejects.toMatchObject({ status: 409 });
+    });
+
+    it('un pacto de ayer sin reclamar vence (LOST) sin devolver la apuesta, y hoy se puede sellar otro', async () => {
+      const w = await world('pactovencido', 0);
+      await fund(w.user.id, 200);
+      await dataSource.query(
+        `INSERT INTO commitment_contracts (user_id, contract_date, stake_coins, payout_coins, target_completions) VALUES ($1, $2, 40, 60, 3)`,
+        [w.user.id, utcDay(-1)],
+      );
+      await dataSource.transaction((m) => wallet.debit(m, w.user.id, 40, CoinTransactionType.CONTRACT_STAKE, null));
+
+      const view = await contracts.getToday(w.user.id, today());
+
+      expect(view.contract).toBeNull();
+      const old = (await dataSource.query(`SELECT status, settled_at FROM commitment_contracts WHERE user_id = $1`, [w.user.id])) as { status: string; settled_at: Date | null }[];
+      expect(old[0].status).toBe('LOST');
+      expect(old[0].settled_at).not.toBeNull();
+      expect((await ledger(w.user.id))[0]).toBe(160);
+      await expect(contracts.create(w.user.id, 40, today())).resolves.toMatchObject({ contract: { status: 'ACTIVE' } });
+    });
+
+    it('cada usuario ve solo su pacto', async () => {
+      const a = await world('pactoa', 0);
+      const b = await world('pactob', 0);
+      await fund(a.user.id, 100);
+      await contracts.create(a.user.id, 40, today());
+      expect((await contracts.getToday(b.user.id, today())).contract).toBeNull();
+      await expect(contracts.claim(b.user.id, today())).rejects.toMatchObject({ status: 409 });
+    });
+  });
+
+  describe('Avatar por capas', () => {
+    const itemId = async (code: string): Promise<string> => (await dataSource.getRepository(ShopItem).findOneByOrFail({ code })).id;
+    const setLevel = (userId: string, level: number) => dataSource.query(`UPDATE users SET current_level = $2 WHERE id = $1`, [userId, level]);
+    const fund = (userId: string, amount: number) => dataSource.transaction((m) => wallet.credit(m, userId, amount, CoinTransactionType.ADMIN_ADJUST, null));
+
+    it('un usuario nuevo tiene la configuración por defecto y ningún accesorio', async () => {
+      const user = await createUser('avatarnuevo');
+      expect(await avatar.get(user.id)).toEqual({
+        avatarConfig: { skinTone: 's2', hairStyle: 'h1', hairColor: 'c1', accentKey: 'crimson' },
+        avatarLoadout: { skinTone: 's2', hairStyle: 'h1', hairColor: 'c1', accentKey: 'crimson', headgear: null, eyewear: null, frame: null },
+      });
+    });
+
+    it('cambiar preferencias base las guarda, es parcial y no toca nada más', async () => {
+      const user = await createUser('avatarcambia');
+      const view = await avatar.update(user.id, { hairColor: 'c3', accentKey: 'arcane' });
+      expect(view.avatarConfig).toEqual({ skinTone: 's2', hairStyle: 'h1', hairColor: 'c3', accentKey: 'arcane' });
+      const again = await avatar.update(user.id, { skinTone: 's4' });
+      expect(again.avatarConfig).toEqual({ skinTone: 's4', hairStyle: 'h1', hairColor: 'c3', accentKey: 'arcane' });
+      const xp = (await dataSource.query(`SELECT total_xp, coin_balance FROM users WHERE id = $1`, [user.id])) as { total_xp: number; coin_balance: number }[];
+      expect(xp[0]).toEqual({ total_xp: 0, coin_balance: 0 });
+    });
+
+    it('valores fuera del catálogo que lleguen al servicio se ignoran y el guardado sigue siendo válido', async () => {
+      const user = await createUser('avatarmalo');
+      const view = await avatar.update(user.id, { hairColor: '#ff00ff', hairStyle: 'mohawk' } as never);
+      expect(view.avatarConfig).toEqual({ skinTone: 's2', hairStyle: 'h1', hairColor: 'c1', accentKey: 'crimson' });
+    });
+
+    it('los accesorios salen solo del inventario EQUIPADO: comprar no basta, y desequipar los quita', async () => {
+      const user = await createUser('avataraccesorios');
+      await setLevel(user.id, 5);
+      await fund(user.id, 1000);
+      const hat = await itemId('HAT_WIZARD');
+      const visor = await itemId('VISOR_TACTICAL');
+      await shop.purchase(user.id, hat);
+      await shop.purchase(user.id, visor);
+      expect((await avatar.get(user.id)).avatarLoadout).toMatchObject({ headgear: null, eyewear: null });
+
+      await shop.setEquipped(user.id, hat, true);
+      await shop.setEquipped(user.id, visor, true);
+      expect((await avatar.get(user.id)).avatarLoadout).toMatchObject({ headgear: 'wizard', eyewear: 'tactical', frame: null });
+
+      await shop.setEquipped(user.id, hat, false);
+      expect((await avatar.get(user.id)).avatarLoadout).toMatchObject({ headgear: null, eyewear: 'tactical' });
+    });
+
+    it('equipar uno del mismo tipo libera el anterior; la paleta o el título equipados no aparecen en el avatar', async () => {
+      const user = await createUser('avatarcambiohat');
+      await setLevel(user.id, 5);
+      await fund(user.id, 2000);
+      const [wizard, crown, palette, title] = [await itemId('HAT_WIZARD'), await itemId('HAT_CROWN'), await itemId('PALETTE_GOLD'), await itemId('TITLE_CHRONICLER')];
+      for (const id of [wizard, crown, palette, title]) await shop.purchase(user.id, id);
+      for (const id of [wizard, crown, palette, title]) await shop.setEquipped(user.id, id, true);
+
+      const loadout = (await avatar.get(user.id)).avatarLoadout;
+
+      expect(loadout.headgear).toBe('crown');
+      expect(Object.values(loadout)).not.toContain('gold');
+      expect(Object.values(loadout)).not.toContain('title');
+    });
+
+    it('no se puede equipar un accesorio que no se tiene (403) y los de otro usuario no se ven', async () => {
+      const a = await createUser('avatardueno');
+      const b = await createUser('avatarajeno');
+      await setLevel(a.id, 5);
+      await fund(a.id, 500);
+      const frame = await itemId('FRAME_CRIMSON');
+      await shop.purchase(a.id, frame);
+      await shop.setEquipped(a.id, frame, true);
+
+      await expect(shop.setEquipped(b.id, frame, true)).rejects.toMatchObject({ status: 403 });
+      expect((await avatar.get(b.id)).avatarLoadout.frame).toBeNull();
+      expect((await avatar.get(a.id)).avatarLoadout.frame).toBe('crimson');
     });
   });
 });

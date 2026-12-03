@@ -100,6 +100,10 @@ async function removeDemo() {
   return res.rowCount ?? 0;
 }
 
+/** Hora de cierre de una tarea de demo: las de días pasados a las 17:00 UTC; las de hoy siempre ya ocurridas (nunca en el futuro). */
+const completedAtFor = (day) =>
+  day === today ? new Date(Math.max(Date.parse(`${today}T00:01:00Z`), Date.now() - 2 * 3_600_000)).toISOString() : `${day}T17:00:00Z`;
+
 const COIN_RATE = 0.5;
 const DAILY_COIN_CAP = 200;
 
@@ -122,9 +126,9 @@ const withRunningBalance = (rows) => {
  * El libro siempre cuadra con `users.coin_balance`.
  */
 async function seedEconomy(ids, earnedLogs) {
-  const shop = (await client.query(`SELECT id, code FROM shop_items WHERE code = ANY($1)`, [['STREAK_FREEZE', 'PALETTE_ARCANE', 'TITLE_CHRONICLER']])).rows;
+  const shop = (await client.query(`SELECT id, code FROM shop_items WHERE code = ANY($1)`, [['STREAK_FREEZE', 'PALETTE_ARCANE', 'TITLE_CHRONICLER', 'VISOR_TACTICAL']])).rows;
   const itemId = Object.fromEntries(shop.map((r) => [r.code, r.id]));
-  const hasShop = shop.length === 3;
+  const hasShop = shop.length === 4;
   const summary = new Map();
 
   for (const key of new Set(earnedLogs.map((e) => e.actor))) {
@@ -158,7 +162,19 @@ async function seedEconomy(ids, earnedLogs) {
         `INSERT INTO reward_claims (user_id, kind, reference_key) VALUES ($1, 'QUEST_DAY', $2) RETURNING id`,
         [ids[key], `FIRST_TASK:${today}`],
       )).rows[0].id;
+      const pact = (await client.query(
+        `INSERT INTO commitment_contracts (user_id, contract_date, stake_coins, payout_coins, target_completions, status, settled_at)
+         VALUES ($1, $2, 40, 60, 3, 'WON', $3) RETURNING id`,
+        [ids[key], yesterday, `${yesterday}T20:00:00Z`],
+      )).rows[0].id;
+      await client.query(
+        `UPDATE users SET avatar_config = '{"skinTone":"s3","hairStyle":"h2","hairColor":"c3","accentKey":"arcane"}'::jsonb WHERE id = $1`,
+        [ids[key]],
+      );
       extras = [
+        { at: `${yesterday}T12:00:00Z`, amount: -40, type: 'CONTRACT_STAKE', ref: pact },
+        { at: `${yesterday}T20:00:00Z`, amount: 60, type: 'CONTRACT_PAYOUT', ref: pact },
+        { at: `${yesterday}T18:30:00Z`, amount: -150, type: 'SPEND_SHOP', ref: itemId.VISOR_TACTICAL },
         { at: `${yesterday}T16:25:00Z`, amount: 10, type: 'EARN_FOCUS', ref: focus },
         { at: `${yesterday}T18:00:00Z`, amount: -80, type: 'SPEND_SHOP', ref: itemId.STREAK_FREEZE },
         { at: `${yesterday}T18:05:00Z`, amount: -100, type: 'SPEND_SHOP', ref: itemId.TITLE_CHRONICLER },
@@ -166,8 +182,8 @@ async function seedEconomy(ids, earnedLogs) {
         { at: `${yesterday}T18:20:00Z`, amount: -150, type: 'SPEND_SHOP', ref: custom },
         { at: `${today}T08:00:00Z`, amount: 15, type: 'EARN_QUEST', ref: quest },
       ];
-      await client.query(`INSERT INTO user_inventory (user_id, item_id, quantity, is_equipped) VALUES ($1, $2, 1, false), ($1, $3, 1, true), ($1, $4, 1, false)`,
-        [ids[key], itemId.STREAK_FREEZE, itemId.TITLE_CHRONICLER, itemId.PALETTE_ARCANE]);
+      await client.query(`INSERT INTO user_inventory (user_id, item_id, quantity, is_equipped) VALUES ($1, $2, 1, false), ($1, $3, 1, true), ($1, $4, 1, false), ($1, $5, 1, true)`,
+        [ids[key], itemId.STREAK_FREEZE, itemId.TITLE_CHRONICLER, itemId.PALETTE_ARCANE, itemId.VISOR_TACTICAL]);
     }
 
     const ledger = withRunningBalance([...rows, ...(extras ?? [])]) ?? withRunningBalance(rows) ?? [];
@@ -284,9 +300,9 @@ async function seed_() {
     const inserted = await client.query(
       `INSERT INTO activity_logs (activity_id, user_id, execution_date, status, xp_earned, completed_at)
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-      [l.activityId, l.actor ? ids[l.actor] : null, l.day, l.status, xp, l.status === 'COMPLETED' ? `${l.day}T17:00:00Z` : null],
+      [l.activityId, l.actor ? ids[l.actor] : null, l.day, l.status, xp, l.status === 'COMPLETED' ? completedAtFor(l.day) : null],
     );
-    if (l.status === 'COMPLETED' && xp > 0) earnedLogs.push({ actor: l.actor, id: inserted.rows[0].id, at: `${l.day}T17:00:00Z`, xp });
+    if (l.status === 'COMPLETED' && xp > 0) earnedLogs.push({ actor: l.actor, id: inserted.rows[0].id, at: completedAtFor(l.day), xp });
   }
 
   for (const [key, s] of stats) {

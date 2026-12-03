@@ -10,6 +10,7 @@ import { ActivitiesModule } from './modules/activities/activities.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { EconomyModule } from './modules/economy/economy.module.js';
 import { CompanionModule } from './modules/companion/companion.module.js';
+import { AvatarModule } from './modules/avatar/avatar.module.js';
 import { ShopModule } from './modules/shop/shop.module.js';
 import { RewardsModule } from './modules/rewards/rewards.module.js';
 import { GamificationModule } from './modules/gamification/gamification.module.js';
@@ -30,6 +31,7 @@ import { UsersModule } from './modules/users/users.module.js';
     EconomyModule,
     RewardsModule,
     ShopModule,
+    AvatarModule,
     CompanionModule,
     ReportsModule,
     AdminModule,

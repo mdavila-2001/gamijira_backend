@@ -47,7 +47,11 @@ export const PURCHASE_DENIAL_MESSAGES: Readonly<Record<PurchaseDenial, string>> 
 
 /** Solo los cosméticos se equipan; los consumibles se gastan solos. */
 export const isEquippable = (category: ShopCategory): boolean =>
-  category === ShopCategory.PALETTE || category === ShopCategory.TITLE;
+  category === ShopCategory.PALETTE ||
+  category === ShopCategory.TITLE ||
+  category === ShopCategory.HEADGEAR ||
+  category === ShopCategory.EYEWEAR ||
+  category === ShopCategory.FRAME;
 
 export const CUSTOM_TITLE_MIN = 3;
 export const CUSTOM_TITLE_MAX = 80;

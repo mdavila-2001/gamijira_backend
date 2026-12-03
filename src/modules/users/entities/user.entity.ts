@@ -1,3 +1,4 @@
+import type { AvatarConfig } from '../../avatar/avatar.rules.js';
 import {
   Check,
   Column,
@@ -52,6 +53,14 @@ export class User {
   /** Saldo de monedas; es la suma de `coin_transactions` y nunca baja de 0. */
   @Column({ name: 'coin_balance', type: 'int', default: 0 })
   coinBalance: number;
+
+  /** Preferencias base del avatar (cuatro claves de listas cerradas). Los accesorios salen del inventario equipado. */
+  @Column({
+    name: 'avatar_config',
+    type: 'jsonb',
+    default: () => `'{"skinTone":"s2","hairStyle":"h1","hairColor":"c1","accentKey":"crimson"}'::jsonb`,
+  })
+  avatarConfig: AvatarConfig;
 
   /** Último día de descanso programado: ese día no rompe la racha. Se consume 1 pase al programarlo. */
   @Column({ name: 'rest_day_on', type: 'date', nullable: true })
