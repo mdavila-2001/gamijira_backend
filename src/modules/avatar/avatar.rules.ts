@@ -62,3 +62,11 @@ export const resolveAvatarLoadout = (config: AvatarConfig, equippedItems: readon
   }
   return { ...config, ...slots };
 };
+
+/** Una configuración guardada antes de existir una clave cae a los valores por defecto: nunca rompe el dibujo. */
+export const normalizeAvatarConfig = (raw: unknown): AvatarConfig =>
+  isValidAvatarConfig(raw) ? raw : ({ ...DEFAULT_AVATAR_CONFIG, ...((raw ?? {}) as object) } as AvatarConfig);
+
+/** Lo que devuelve la fila de `AVATAR_LATERAL_SQL`, resuelto a lo que se dibuja. */
+export const loadoutFromRow = (avatarConfig: unknown, equipped: readonly EquippedItem[] | null): AvatarLoadout =>
+  resolveAvatarLoadout(normalizeAvatarConfig(avatarConfig), equipped ?? []);

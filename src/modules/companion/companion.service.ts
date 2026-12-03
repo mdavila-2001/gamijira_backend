@@ -66,7 +66,8 @@ export class CompanionService {
       `
       SELECT
         (COUNT(*) FILTER (WHERE l.status = 'COMPLETED' AND l.completed_at >= $2::date AND l.completed_at < $2::date + 1))::int AS "completedToday",
-        (COUNT(*) FILTER (WHERE l.execution_date = $2::date AND l.status IN ('PENDING', 'IN_PROGRESS', 'IN_REVIEW')))::int AS "pendingToday",
+        (COUNT(*) FILTER (WHERE l.execution_date = $2::date AND l.status IN ('PENDING', 'IN_PROGRESS', 'IN_REVIEW')
+                           AND NOT EXISTS (SELECT 1 FROM user_rest_days r WHERE r.user_id = l.user_id AND r.rest_date = l.execution_date)))::int AS "pendingToday",
         (COUNT(*) FILTER (WHERE l.status IN ('IN_PROGRESS', 'IN_REVIEW')
                            AND l.status_changed_at IS NOT NULL
                            AND l.status_changed_at < now() - ($3 || ' hours')::interval))::int AS "stagnantCount"
@@ -162,6 +163,10 @@ export class CompanionService {
       if (!left[0]) throw new ConflictException(REST_DAY_NO_PASS_MESSAGE);
 
       await manager.query(`UPDATE users SET rest_day_on = $2::date + 1 WHERE id = $1;`, [userId, todayIso]);
+      await manager.query(
+        `INSERT INTO user_rest_days (user_id, rest_date) VALUES ($1, $2::date + 1) ON CONFLICT DO NOTHING;`,
+        [userId, todayIso],
+      );
       return { restDayOn: users[0].tomorrow, restDayAvailableCount: Number(left[0].quantity) };
     });
   }

@@ -55,6 +55,7 @@ describe('ReportsController', () => {
         pendingTasks: 3,
         inProgressTasks: 1,
         completionPercentage: 60.0,
+        restExcusedTasks: 0,
         totalXpGenerated: 550,
         activeMembersCount: 4,
       };
@@ -97,6 +98,7 @@ describe('ReportsController', () => {
           completedTasksCount: 3,
           completionPercentage: 60.0,
           totalXpContributed: 300,
+          avatarLoadout: { skinTone: 's2', hairStyle: 'h1', hairColor: 'c1', accentKey: 'crimson', headgear: null, eyewear: null, frame: null },
         },
       ];
 

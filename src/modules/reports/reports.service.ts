@@ -5,6 +5,9 @@ import { REPORT_MESSAGES } from '../../common/constants/report-messages.constant
 import { ActivityProgressDto } from './dto/activity-progress-response.dto.js';
 import { DateRangeQueryDto } from './dto/date-range-query.dto.js';
 import { MemberContributionDto } from './dto/member-contribution-response.dto.js';
+import { loadoutFromRow } from '../avatar/avatar.rules.js';
+import { AVATAR_LATERAL_SQL, AVATAR_SELECT_SQL } from '../avatar/avatar.sql.js';
+import { EXCUSED_BY_REST_SQL } from './rest-day.sql.js';
 import { ProjectSummaryResponseDto } from './dto/project-summary-response.dto.js';
 import { ProjectTrendsResponseDto, TrendDataPointDto } from './dto/project-trends-response.dto.js';
 import {
@@ -33,8 +36,9 @@ export class ReportsService {
       SELECT 
         COUNT(DISTINCT a.id)::int AS "totalActivities",
         COUNT(DISTINCT CASE WHEN l.status = 'COMPLETED' THEN l.id END)::int AS "completedTasks",
-        COUNT(DISTINCT CASE WHEN l.status = 'PENDING' THEN l.id END)::int AS "pendingTasks",
-        COUNT(DISTINCT CASE WHEN l.status IN ('IN_PROGRESS', 'IN_REVIEW') THEN l.id END)::int AS "inProgressTasks",
+        COUNT(DISTINCT CASE WHEN l.status = 'PENDING' AND NOT ${EXCUSED_BY_REST_SQL} THEN l.id END)::int AS "pendingTasks",
+        COUNT(DISTINCT CASE WHEN l.status IN ('IN_PROGRESS', 'IN_REVIEW') AND NOT ${EXCUSED_BY_REST_SQL} THEN l.id END)::int AS "inProgressTasks",
+        COUNT(DISTINCT CASE WHEN ${EXCUSED_BY_REST_SQL} THEN l.id END)::int AS "restExcusedTasks",
         COALESCE(SUM(l.xp_earned), 0)::int AS "totalXpGenerated",
         (
           SELECT COUNT(*)::int FROM project_members pm WHERE pm.project_id = p.id
@@ -68,6 +72,7 @@ export class ReportsService {
       pendingTasks,
       inProgressTasks,
       completionPercentage,
+      restExcusedTasks: Number(row.restExcusedTasks),
       totalXpGenerated: Number(row.totalXpGenerated),
       activeMembersCount: Number(row.activeMembersCount),
     };
@@ -88,7 +93,7 @@ export class ReportsService {
       SELECT 
         dr.calendar_date::text AS "date",
         COUNT(CASE WHEN l.status = 'COMPLETED' THEN 1 END)::int AS "completedCount",
-        COUNT(l.id)::int AS "totalScheduledCount",
+        COUNT(l.id) FILTER (WHERE NOT ${EXCUSED_BY_REST_SQL})::int AS "totalScheduledCount",
         COALESCE(SUM(l.xp_earned), 0)::int AS "xpEarned"
       FROM date_range dr
       LEFT JOIN activities a ON a.project_id = $1 AND a.is_active = TRUE
@@ -125,13 +130,15 @@ export class ReportsService {
         TRIM(CONCAT(u.first_name, ' ', COALESCE(u.middle_name, ''), ' ', u.paternal_surname)) AS "fullName",
         COALESCE(s.assigned, 0)::int AS "assignedTasksCount",
         COALESCE(s.completed, 0)::int AS "completedTasksCount",
-        COALESCE(s.xp, 0)::int AS "totalXpContributed"
+        COALESCE(s.xp, 0)::int AS "totalXpContributed",
+        ${AVATAR_SELECT_SQL}
       FROM project_members pm
       INNER JOIN users u ON u.id = pm.user_id
+      ${AVATAR_LATERAL_SQL}
       LEFT JOIN (
         SELECT
           COALESCE(l.user_id, a.assigned_to) AS user_id,
-          COUNT(*) AS assigned,
+          COUNT(*) FILTER (WHERE NOT ${EXCUSED_BY_REST_SQL}) AS assigned,
           COUNT(CASE WHEN l.status = 'COMPLETED' THEN 1 END) AS completed,
           SUM(l.xp_earned) AS xp
         FROM activity_logs l
@@ -158,6 +165,7 @@ export class ReportsService {
         completedTasksCount: completed,
         completionPercentage: percentage,
         totalXpContributed: Number(row.totalXpContributed),
+        avatarLoadout: loadoutFromRow(row.avatarConfig, row.equipped),
       };
     });
   }
@@ -172,10 +180,10 @@ export class ReportsService {
         a.activity_type AS "activityType",
         u.username AS "assignedToUsername",
         a.xp_reward::int AS "xpReward",
-        COUNT(l.id)::int AS "scheduledCount",
+        COUNT(l.id) FILTER (WHERE NOT ${EXCUSED_BY_REST_SQL})::int AS "scheduledCount",
         COUNT(CASE WHEN l.status = 'COMPLETED' THEN 1 END)::int AS "completedCount",
-        COUNT(CASE WHEN l.status IN ('IN_PROGRESS', 'IN_REVIEW') THEN 1 END)::int AS "inProgressCount",
-        COUNT(CASE WHEN l.status = 'PENDING' THEN 1 END)::int AS "pendingCount",
+        COUNT(CASE WHEN l.status IN ('IN_PROGRESS', 'IN_REVIEW') AND NOT ${EXCUSED_BY_REST_SQL} THEN 1 END)::int AS "inProgressCount",
+        COUNT(CASE WHEN l.status = 'PENDING' AND NOT ${EXCUSED_BY_REST_SQL} THEN 1 END)::int AS "pendingCount",
         COALESCE(SUM(l.xp_earned), 0)::int AS "totalXpEarned",
         MAX(l.completed_at) AS "lastCompletedAt"
       FROM activities a

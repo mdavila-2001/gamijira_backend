@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { AvatarConfig, AvatarLoadout, DEFAULT_AVATAR_CONFIG, isValidAvatarConfig, mergeAvatarConfig, resolveAvatarLoadout } from './avatar.rules.js';
+import { AvatarConfig, AvatarLoadout, mergeAvatarConfig, normalizeAvatarConfig, resolveAvatarLoadout } from './avatar.rules.js';
 import { UpdateAvatarDto } from './dto/update-avatar.dto.js';
 
 export interface AvatarView {
@@ -38,7 +38,6 @@ export class AvatarService {
       avatarConfig: unknown;
     }[];
     if (!rows[0]) throw new NotFoundException('Usuario no encontrado.');
-    // Una configuración guardada antes de existir una clave cae a los valores por defecto, nunca rompe el dibujo.
-    return isValidAvatarConfig(rows[0].avatarConfig) ? rows[0].avatarConfig : { ...DEFAULT_AVATAR_CONFIG, ...(rows[0].avatarConfig as object) } as AvatarConfig;
+    return normalizeAvatarConfig(rows[0].avatarConfig);
   }
 }

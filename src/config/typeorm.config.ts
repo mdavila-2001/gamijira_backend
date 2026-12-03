@@ -11,6 +11,7 @@ import { GamificationSettingsRecord } from '../modules/gamification/entities/gam
 import { XpAdjustment } from '../modules/gamification/entities/xp-adjustment.entity.js';
 import { ProjectMember } from '../modules/projects/entities/project-member.entity.js';
 import { Project } from '../modules/projects/entities/project.entity.js';
+import { UserRestDay } from '../modules/companion/entities/user-rest-day.entity.js';
 import { User } from '../modules/users/entities/user.entity.js';
 
 export const getTypeOrmConfig = (): TypeOrmModuleOptions => {
@@ -37,6 +38,7 @@ export const getTypeOrmConfig = (): TypeOrmModuleOptions => {
       ShopItem,
       FocusSession,
       UserInventory,
+      UserRestDay,
     ],
     synchronize: process.env.NODE_ENV !== 'production',
     logging: process.env.NODE_ENV === 'development',

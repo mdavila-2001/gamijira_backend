@@ -1,3 +1,5 @@
+import type { AvatarLoadout } from '../../avatar/avatar.rules.js';
+
 export class MemberContributionDto {
   userId: string;
   username: string;
@@ -6,5 +8,6 @@ export class MemberContributionDto {
   completedTasksCount: number;
   completionPercentage: number;
   totalXpContributed: number;
+  avatarLoadout: AvatarLoadout;
 }
 

@@ -311,6 +311,29 @@ async function seed_() {
       [ids[key], s.totalXp, s.level, s.streak, s.last],
     );
   }
+  // Un descanso pasado de Ana: una tarea única que vencía justo ese día y quedó sin completar. Queda excusada:
+  // la demo muestra el % de cumplimiento sin castigo y la nota "N tareas excusadas por día de descanso".
+  const hasRestTable = (await client.query(`SELECT to_regclass('public.user_rest_days') AS t`)).rows[0].t;
+  if (hasRestTable) {
+    const restDay = addDays(today, -6);
+    const project = (await client.query(
+      `SELECT p.id FROM projects p JOIN project_members m ON m.project_id = p.id
+       WHERE m.user_id = $1 AND p.owner_id IN (SELECT id FROM users WHERE email LIKE $2) ORDER BY p.created_at LIMIT 1`,
+      [ids.ana, DEMO_EMAIL_LIKE],
+    )).rows[0]?.id;
+    if (project) {
+      const activity = (await client.query(
+        `INSERT INTO activities (project_id, assigned_to, title, activity_type, due_date, xp_reward)
+         VALUES ($1, $2, 'Preparar la exposición (día de descanso)', 'ONCE', $3, 60) RETURNING id`,
+        [project, ids.ana, restDay],
+      )).rows[0].id;
+      await client.query(
+        `INSERT INTO activity_logs (activity_id, user_id, execution_date, status, xp_earned) VALUES ($1, $2, $3, 'PENDING', 0)`,
+        [activity, ids.ana, restDay],
+      );
+      await client.query(`INSERT INTO user_rest_days (user_id, rest_date) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [ids.ana, restDay]);
+    }
+  }
   const coins = await seedEconomy(ids, earnedLogs);
   return { logs: logs.length, stats, coins };
 }

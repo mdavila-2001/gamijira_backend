@@ -1,3 +1,4 @@
+import type { EquippedItem } from '../../avatar/avatar.rules.js';
 import { ActivityType } from '../../../common/enums/activity-type.enum.js';
 
 export interface RawProjectSummaryRow {
@@ -5,6 +6,7 @@ export interface RawProjectSummaryRow {
   completedTasks: number;
   pendingTasks: number;
   inProgressTasks: number;
+  restExcusedTasks: number;
   totalXpGenerated: number;
   activeMembersCount: number;
 }
@@ -23,6 +25,8 @@ export interface RawMemberContributionRow {
   assignedTasksCount: number;
   completedTasksCount: number;
   totalXpContributed: number;
+  avatarConfig: unknown;
+  equipped: EquippedItem[] | null;
 }
 
 

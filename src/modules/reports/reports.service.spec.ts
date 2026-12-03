@@ -46,6 +46,7 @@ describe('ReportsService', () => {
         completedTasks: 6,
         pendingTasks: 3,
         inProgressTasks: 1,
+        restExcusedTasks: 0,
         totalXpGenerated: 550,
         activeMembersCount: 4,
       };
@@ -61,6 +62,7 @@ describe('ReportsService', () => {
         pendingTasks: 3,
         inProgressTasks: 1,
         completionPercentage: 60.0,
+        restExcusedTasks: 0,
         totalXpGenerated: 550,
         activeMembersCount: 4,
       });
@@ -73,6 +75,7 @@ describe('ReportsService', () => {
           completedTasks: 0,
           pendingTasks: 0,
           inProgressTasks: 0,
+          restExcusedTasks: 0,
           totalXpGenerated: 0,
           activeMembersCount: 1,
         },
@@ -93,6 +96,7 @@ describe('ReportsService', () => {
         completedTasks: 0,
         pendingTasks: 0,
         inProgressTasks: 0,
+        restExcusedTasks: 0,
         totalXpGenerated: 0,
         activeMembersCount: 1,
       };
@@ -182,6 +186,8 @@ describe('ReportsService', () => {
           assignedTasksCount: 10,
           completedTasksCount: 8,
           totalXpContributed: 750,
+          avatarConfig: {},
+          equipped: null,
         },
         {
           userId: 'user-1',
@@ -190,6 +196,8 @@ describe('ReportsService', () => {
           assignedTasksCount: 5,
           completedTasksCount: 3,
           totalXpContributed: 300,
+          avatarConfig: {},
+          equipped: null,
         },
       ];
 
@@ -206,6 +214,7 @@ describe('ReportsService', () => {
         completedTasksCount: 8,
         completionPercentage: 80.0,
         totalXpContributed: 750,
+        avatarLoadout: { skinTone: 's2', hairStyle: 'h1', hairColor: 'c1', accentKey: 'crimson', headgear: null, eyewear: null, frame: null },
       });
       expect(result[1].completionPercentage).toBe(60.0);
     });
@@ -219,6 +228,8 @@ describe('ReportsService', () => {
           assignedTasksCount: 0,
           completedTasksCount: 0,
           totalXpContributed: 0,
+          avatarConfig: {},
+          equipped: null,
         },
       ];
 
@@ -306,6 +317,7 @@ describe('ReportsService', () => {
           completedTasks: 2,
           pendingTasks: 0,
           inProgressTasks: 1,
+          restExcusedTasks: 0,
           totalXpGenerated: 100,
           activeMembersCount: 1,
         },
