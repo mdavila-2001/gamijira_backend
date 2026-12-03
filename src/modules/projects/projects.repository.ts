@@ -6,6 +6,9 @@ import {
   ProjectMemberResponse,
   UserProjectSummary,
 } from './dto/project-response.dto.js';
+import { AVATAR_LATERAL_SQL, AVATAR_SELECT_SQL } from '../avatar/avatar.sql.js';
+import { loadoutFromRow, type EquippedItem } from '../avatar/avatar.rules.js';
+import { EXCUSED_BY_REST_SQL } from '../reports/rest-day.sql.js';
 import { ProjectMember } from './entities/project-member.entity.js';
 import { Project } from './entities/project.entity.js';
 
@@ -18,6 +21,8 @@ interface RawProjectMemberRow {
   username: string;
   first_name: string;
   paternal_surname: string;
+  avatarConfig: unknown;
+  equipped: EquippedItem[] | null;
 }
 
 interface RawProjectDetailRow {
@@ -53,9 +58,9 @@ export class ProjectsRepository {
           ) AS "completedTasksCount",
           (
             SELECT COUNT(*)::int
-            FROM activity_logs al
-            INNER JOIN activities a ON a.id = al.activity_id
-            WHERE a.project_id = p.id AND a.is_active = TRUE
+            FROM activity_logs l
+            INNER JOIN activities a ON a.id = l.activity_id
+            WHERE a.project_id = p.id AND a.is_active = TRUE AND NOT ${EXCUSED_BY_REST_SQL}
           ) AS "totalTasksCount"
       FROM projects p
       INNER JOIN project_members pm ON pm.project_id = p.id
@@ -93,9 +98,11 @@ export class ProjectsRepository {
         u.email,
         u.username,
         u.first_name,
-        u.paternal_surname
+        u.paternal_surname,
+        ${AVATAR_SELECT_SQL}
       FROM project_members pm
       INNER JOIN users u ON u.id = pm.user_id
+      ${AVATAR_LATERAL_SQL}
       WHERE pm.project_id = $1
       ORDER BY pm.joined_at ASC;
     `;
@@ -116,6 +123,7 @@ export class ProjectsRepository {
         username: m.username,
         firstName: m.first_name,
         paternalSurname: m.paternal_surname,
+        avatarLoadout: loadoutFromRow(m.avatarConfig, m.equipped),
       },
     }));
 

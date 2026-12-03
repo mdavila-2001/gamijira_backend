@@ -1,3 +1,4 @@
+import type { AvatarLoadout } from '../../avatar/avatar.rules.js';
 import { ProjectRole } from '../../../common/enums/project-role.enum.js';
 
 export interface UserProjectSummary {
@@ -19,6 +20,7 @@ export interface ProjectMemberUser {
   username: string;
   firstName: string;
   paternalSurname: string;
+  avatarLoadout: AvatarLoadout;
 }
 
 export interface ProjectMemberResponse {

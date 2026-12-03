@@ -33,6 +33,7 @@ import { Project } from '../src/modules/projects/entities/project.entity.js';
 import { ProjectsRepository } from '../src/modules/projects/projects.repository.js';
 import { ProjectsService } from '../src/modules/projects/projects.service.js';
 import { ReportsService } from '../src/modules/reports/reports.service.js';
+import { UserRestDay } from '../src/modules/companion/entities/user-rest-day.entity.js';
 import { User } from '../src/modules/users/entities/user.entity.js';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -91,6 +92,7 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
         ShopItem,
         UserInventory,
         FocusSession,
+        UserRestDay,
       ],
       synchronize: true,
       dropSchema: true,
@@ -1752,6 +1754,105 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       await expect(shop.setEquipped(b.id, frame, true)).rejects.toMatchObject({ status: 403 });
       expect((await avatar.get(b.id)).avatarLoadout.frame).toBeNull();
       expect((await avatar.get(a.id)).avatarLoadout.frame).toBe('crimson');
+    });
+  });
+
+  describe('Descanso en reportes y avatares de miembros', () => {
+    const projects = (): ProjectsRepository => new ProjectsRepository(dataSource);
+    const rest = (userId: string, date: string): Promise<unknown> =>
+      dataSource.query(`INSERT INTO user_rest_days (user_id, rest_date) VALUES ($1, $2)`, [userId, date]);
+
+    const setup = async (username: string) => {
+      const owner = await createUser(username);
+      const project = await dataSource.getRepository(Project).save({ name: `P ${username}`, description: null, ownerId: owner.id });
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: owner.id, role: ProjectRole.OWNER });
+      const task = async (title: string, date: string, status: LogStatus, xp = 0) => {
+        const activity = await dataSource.getRepository(Activity).save({
+          projectId: project.id, assignedTo: owner.id, title, activityType: ActivityType.ONCE, dueDate: date, xpReward: 100,
+        });
+        await dataSource.getRepository(ActivityLog).save({ activityId: activity.id, userId: owner.id, executionDate: date, status, xpEarned: xp });
+        return activity;
+      };
+      return { owner, project, task };
+    };
+
+    it('lo no completado en un día de descanso no cuenta: ni pendiente, ni programado, ni en el % de cumplimiento', async () => {
+      const { owner, project, task } = await setup('descansorep');
+      await task('Excusada', utcDay(-2), LogStatus.PENDING);
+      await task('Pendiente real', utcDay(-1), LogStatus.PENDING);
+      await task('Hecha en descanso', utcDay(-3), LogStatus.COMPLETED, 100);
+      await rest(owner.id, utcDay(-2));
+      await rest(owner.id, utcDay(-3));
+
+      const summary = await reports.getProjectSummary(project.id);
+      expect(summary).toMatchObject({ completedTasks: 1, pendingTasks: 1, restExcusedTasks: 1, completionPercentage: 50 });
+
+      const progress = await reports.getActivityProgress(project.id);
+      expect(progress.find((a) => a.title === 'Excusada')).toMatchObject({ scheduledCount: 0, pendingCount: 0, completionPercentage: 0 });
+      expect(progress.find((a) => a.title === 'Hecha en descanso')).toMatchObject({ scheduledCount: 1, completedCount: 1 });
+
+      const trends = await reports.getProjectTrends(project.id, { from: utcDay(-3), to: utcDay(-1) });
+      expect(trends.series.map((p) => p.totalScheduledCount)).toEqual([1, 0, 1]);
+
+      const members = await reports.getMemberContributions(project.id);
+      expect(members[0]).toMatchObject({ assignedTasksCount: 2, completedTasksCount: 1, completionPercentage: 50 });
+
+      const card = (await projects().getUserProjects(owner.id)).find((p) => p.id === project.id);
+      expect(card).toMatchObject({ completedTasksCount: 1, totalTasksCount: 2 });
+    });
+
+    it('sin descanso todo queda como antes, y el descanso de otro miembro no excusa mis tareas', async () => {
+      const { owner, project, task } = await setup('sinrestrep');
+      const otro = await createUser('descansaotro');
+      await task('Pendiente', utcDay(-2), LogStatus.PENDING);
+      await rest(otro.id, utcDay(-2));
+
+      const summary = await reports.getProjectSummary(project.id);
+      expect(summary).toMatchObject({ pendingTasks: 1, restExcusedTasks: 0, completionPercentage: 0 });
+      expect((await projects().getUserProjects(owner.id)).find((p) => p.id === project.id)?.totalTasksCount).toBe(1);
+    });
+
+    it('Kibo no cuenta como pendiente lo de hoy si hoy es día de descanso', async () => {
+      const { owner, task } = await setup('kibodescanso');
+      await task('Hoy', utcDay(0), LogStatus.PENDING);
+      expect((await companion.getCompanion(owner.id, utcDay(0))).pendingToday).toBe(1);
+      await rest(owner.id, utcDay(0));
+      expect((await companion.getCompanion(owner.id, utcDay(0))).pendingToday).toBe(0);
+    });
+
+    it('programar descansos distintos deja cada día en el historial, sin duplicar', async () => {
+      const user = await createUser('historial');
+      const pass = (await dataSource.getRepository(ShopItem).findOneByOrFail({ code: 'REST_DAY' })).id;
+      await dataSource.query(`INSERT INTO user_inventory (user_id, item_id, quantity) VALUES ($1, $2, 2)`, [user.id, pass]);
+
+      await companion.scheduleRestDay(user.id, utcDay(-5));
+      await companion.scheduleRestDay(user.id, utcDay(0));
+
+      const rows = (await dataSource.query(`SELECT rest_date::text AS d FROM user_rest_days WHERE user_id = $1 ORDER BY rest_date`, [user.id])) as { d: string }[];
+      expect(rows.map((r) => r.d)).toEqual([utcDay(-4), utcDay(1)]);
+    });
+
+    it('los miembros traen su avatar en una consulta: accesorio equipado sí, comprado sin equipar no', async () => {
+      const { owner, project } = await setup('avatarequipo');
+      const beto2 = await createUser('avatarbeto');
+      await dataSource.getRepository(ProjectMember).save({ projectId: project.id, userId: beto2.id, role: ProjectRole.MEMBER });
+      await dataSource.query(`UPDATE users SET current_level = 5 WHERE id = ANY($1)`, [[owner.id, beto2.id]]);
+      await dataSource.transaction((m) => wallet.credit(m, owner.id, 500, CoinTransactionType.ADMIN_ADJUST, null));
+      await dataSource.transaction((m) => wallet.credit(m, beto2.id, 500, CoinTransactionType.ADMIN_ADJUST, null));
+      const visor = (await dataSource.getRepository(ShopItem).findOneByOrFail({ code: 'VISOR_TACTICAL' })).id;
+      const hat = (await dataSource.getRepository(ShopItem).findOneByOrFail({ code: 'HAT_WIZARD' })).id;
+      await shop.purchase(owner.id, visor);
+      await shop.setEquipped(owner.id, visor, true);
+      await shop.purchase(beto2.id, hat); // comprado, no equipado
+
+      const detail = await projects().findProjectByIdWithMembers(project.id);
+      const byName = new Map(detail?.members.map((m) => [m.user?.username, m.user?.avatarLoadout]));
+      expect(byName.get('avatarequipo')).toMatchObject({ eyewear: 'tactical', headgear: null });
+      expect(byName.get('avatarbeto')).toMatchObject({ eyewear: null, headgear: null, skinTone: 's2' });
+
+      const contributions = await reports.getMemberContributions(project.id);
+      expect(contributions.find((c) => c.username === 'avatarequipo')?.avatarLoadout.eyewear).toBe('tactical');
+      expect(contributions.find((c) => c.username === 'avatarbeto')?.avatarLoadout.headgear).toBeNull();
     });
   });
 });

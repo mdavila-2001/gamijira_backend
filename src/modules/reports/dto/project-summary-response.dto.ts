@@ -5,6 +5,7 @@ export class ProjectSummaryResponseDto {
   pendingTasks: number;
   inProgressTasks: number;
   completionPercentage: number;
+  restExcusedTasks: number;
   totalXpGenerated: number;
   activeMembersCount: number;
 }
