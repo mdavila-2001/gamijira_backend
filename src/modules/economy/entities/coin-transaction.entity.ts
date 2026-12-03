@@ -17,6 +17,9 @@ export enum CoinTransactionType {
   EARN_BOSS = 'EARN_BOSS',
   EARN_FOCUS = 'EARN_FOCUS',
   SPEND_SHOP = 'SPEND_SHOP',
+  /** Apuesta de un pacto de enfoque (negativo) y su pago (positivo). No cuentan para el tope diario. */
+  CONTRACT_STAKE = 'CONTRACT_STAKE',
+  CONTRACT_PAYOUT = 'CONTRACT_PAYOUT',
   ADMIN_ADJUST = 'ADMIN_ADJUST',
 }
 

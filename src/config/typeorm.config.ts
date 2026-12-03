@@ -4,6 +4,7 @@ import { Activity } from '../modules/activities/entities/activity.entity.js';
 import { FocusSession } from '../modules/companion/entities/focus-session.entity.js';
 import { ShopItem } from '../modules/shop/entities/shop-item.entity.js';
 import { UserInventory } from '../modules/shop/entities/user-inventory.entity.js';
+import { CommitmentContract } from '../modules/rewards/entities/commitment-contract.entity.js';
 import { RewardClaim } from '../modules/rewards/entities/reward-claim.entity.js';
 import { CoinTransaction } from '../modules/economy/entities/coin-transaction.entity.js';
 import { GamificationSettingsRecord } from '../modules/gamification/entities/gamification-settings.entity.js';
@@ -32,6 +33,7 @@ export const getTypeOrmConfig = (): TypeOrmModuleOptions => {
       XpAdjustment,
       CoinTransaction,
       RewardClaim,
+      CommitmentContract,
       ShopItem,
       FocusSession,
       UserInventory,
