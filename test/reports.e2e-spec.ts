@@ -827,6 +827,17 @@ describe.skipIf(!testDatabaseUrl)('Reportes y my-daily contra Postgres', () => {
       expect(boss).toMatchObject({ hp: boss.maxHp, defeated: false, claimable: false, weekStart: week.from, weekEnd: week.to });
     });
 
+    it('una tarea única con fecha límite posterior no cuenta dos veces en la vida del Boss', async () => {
+      const { user, project, tasks } = await setup('bossunica', 1);
+      await dataSource.query(`UPDATE activities SET due_date = $2 WHERE id = $1`, [tasks[0].id, utcDay(1)]);
+
+      await activities.completeActivity(project.id, tasks[0].id, user.id, {});
+      const boss = await rewards.getBoss(project.id, user.id);
+
+      expect(boss.maxHp).toBe(1);
+      expect(boss).toMatchObject({ hp: 0, defeated: true });
+    });
+
     it('derrotar al Boss abre el cofre una sola vez y el libro cuadra', async () => {
       const { user, project, tasks } = await setup('bossuno', 2);
       expect((await rewards.getBoss(project.id, user.id)).hp).toBe(2);

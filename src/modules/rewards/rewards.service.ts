@@ -156,7 +156,14 @@ export class RewardsService {
     if (days.length === 0) {
       return 0;
     }
-    const activities = await this.dataSource.getRepository(Activity).find({ where: { projectId, isActive: true } });
+    const all = await this.dataSource.getRepository(Activity).find({ where: { projectId, isActive: true } });
+    // Una tarea única ya registrada (p. ej. completada antes de su fecha límite) no vuelve a esperarse en esa fecha.
+    const logged = (await this.dataSource.query(
+      `SELECT DISTINCT l.activity_id AS id FROM activity_logs l INNER JOIN activities a ON a.id = l.activity_id WHERE a.project_id = $1 AND a.activity_type = 'ONCE';`,
+      [projectId],
+    )) as { id: string }[];
+    const loggedOnce = new Set(logged.map((row) => row.id));
+    const activities = all.filter((activity) => !loggedOnce.has(activity.id));
     return activities.reduce(
       (sum, activity) => sum + days.filter((day) => this.evaluator.shouldExecuteOnDate(activity, day)).length,
       0,
