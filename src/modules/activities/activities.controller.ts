@@ -22,6 +22,7 @@ import { CompleteActivityDto } from './dto/complete-activity.dto.js';
 import { CompletionResponseDto } from './dto/completion-response.dto.js';
 import { ActivityStatusResponseDto } from './dto/activity-status-response.dto.js';
 import { CreateActivityDto } from './dto/create-activity.dto.js';
+import { UpdateActivityDto } from './dto/update-activity.dto.js';
 import { UpdateActivityStatusDto } from './dto/update-activity-status.dto.js';
 import { TodayActivitiesQueryDto } from './dto/today-activities-query.dto.js';
 import { Activity } from './entities/activity.entity.js';
@@ -72,6 +73,18 @@ export class ActivitiesController {
     @Body() dto: CompleteActivityDto,
   ): Promise<CompletionResponseDto> {
     return this.activitiesService.completeActivity(projectId, activityId, userId, dto);
+  }
+
+  @Patch(':activityId')
+  @HttpCode(HttpStatus.OK)
+  @ProjectRoles(ProjectRole.OWNER, ProjectRole.MEMBER)
+  async update(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Param('activityId', ParseUUIDPipe) activityId: string,
+    @GetUser('systemRole') systemRole: SystemRole,
+    @Body() dto: UpdateActivityDto,
+  ): Promise<Activity> {
+    return this.activitiesService.updateActivity(projectId, activityId, dto, systemRole);
   }
 
   @Patch(':activityId/status')

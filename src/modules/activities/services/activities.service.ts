@@ -29,11 +29,13 @@ import { CompleteActivityDto } from '../dto/complete-activity.dto.js';
 import { CompletionResponseDto } from '../dto/completion-response.dto.js';
 import { ActivityStatusResponseDto } from '../dto/activity-status-response.dto.js';
 import { CreateActivityDto } from '../dto/create-activity.dto.js';
+import { UpdateActivityDto } from '../dto/update-activity.dto.js';
 import { UpdateActivityStatusDto } from '../dto/update-activity-status.dto.js';
 import { ActivityLog } from '../entities/activity-log.entity.js';
 import { RecurrencePatternDto } from '../dto/recurrence-pattern.dto.js';
 import { Activity } from '../entities/activity.entity.js';
 import { RecurrenceEvaluatorService } from './recurrence-evaluator.service.js';
+import { daysAhead, isBeyondAdvanceWindow, streakDayFor } from '../rules/advance.rules.js';
 
 interface RawTodayActivityRow {
   activityId: string;
@@ -42,6 +44,7 @@ interface RawTodayActivityRow {
   description: string | null;
   activityType: ActivityType;
   recurrencePattern: RecurrencePatternDto | null;
+  dueDate?: string | null;
   xpReward: number;
   assignedTo: string | null;
   assignedUsername: string | null;
@@ -114,11 +117,93 @@ export class ActivitiesService {
     return savedActivity;
   }
 
+  async updateActivity(
+    projectId: string,
+    activityId: string,
+    dto: UpdateActivityDto,
+    systemRole?: SystemRole,
+  ): Promise<Activity> {
+    if (dto.xpReward !== undefined && systemRole !== SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException(ACTIVITY_MESSAGES.XP_REWARD_ADMIN_ONLY);
+    }
+
+    const activity = await this.activityRepository.findOne({
+      where: { id: activityId, projectId, isActive: true },
+    });
+
+    if (!activity) {
+      throw new NotFoundException(GAMIFICATION_MESSAGES.ACTIVITY_NOT_IN_PROJECT);
+    }
+
+    const nextType = dto.activityType ?? activity.activityType;
+    const nextRecurrence =
+      nextType === ActivityType.RECURRING
+        ? dto.recurrencePattern !== undefined
+          ? dto.recurrencePattern
+          : activity.recurrencePattern
+        : null;
+    const nextDueDate =
+      nextType === ActivityType.ONCE
+        ? dto.dueDate !== undefined
+          ? dto.dueDate
+          : activity.dueDate
+        : null;
+
+    if (nextType === ActivityType.ONCE && !nextDueDate) {
+      throw new BadRequestException(ACTIVITY_MESSAGES.DUE_DATE_REQUIRED);
+    }
+
+    if (nextType === ActivityType.RECURRING && !nextRecurrence) {
+      throw new BadRequestException(ACTIVITY_MESSAGES.RECURRENCE_PATTERN_REQUIRED);
+    }
+
+    if (
+      nextType === ActivityType.RECURRING &&
+      nextRecurrence?.freq === RecurrenceFrequency.WEEKLY &&
+      !nextRecurrence.days?.length
+    ) {
+      throw new BadRequestException(ACTIVITY_MESSAGES.WEEKLY_DAYS_REQUIRED);
+    }
+
+    if (dto.assignedTo !== undefined && dto.assignedTo !== null) {
+      await this.verifyUserIsProjectMember(projectId, dto.assignedTo);
+    }
+
+    const updatedActivity: Activity = Object.assign(new Activity(), activity, {
+      title: dto.title ?? activity.title,
+      description:
+        dto.description !== undefined
+          ? dto.description?.trim()
+            ? dto.description.trim()
+            : null
+          : activity.description,
+      activityType: nextType,
+      recurrencePattern: nextRecurrence,
+      dueDate: nextDueDate,
+      assignedTo: dto.assignedTo !== undefined ? dto.assignedTo : activity.assignedTo,
+      xpReward: dto.xpReward !== undefined ? dto.xpReward : activity.xpReward,
+    });
+
+    const savedActivity = await this.activityRepository.save(updatedActivity);
+
+    const todayStr = this.getTodayIsoString();
+    if (this.recurrenceEvaluator.shouldExecuteOnDate(savedActivity, todayStr)) {
+      await this.idempotentInsertActivityLog(
+        savedActivity.id,
+        savedActivity.assignedTo,
+        todayStr,
+      );
+    }
+
+    return savedActivity;
+  }
+
   async getTodayActivities(
     projectId: string,
     targetDate?: string,
   ): Promise<TodayActivityItem[]> {
     const targetDateStr = targetDate ?? this.getTodayIsoString();
+    this.assertAdvanceAllowed(targetDateStr);
 
     const activeActivities = await this.activityRepository.find({
       where: { projectId, isActive: true },
@@ -142,6 +227,7 @@ export class ActivitiesService {
     targetDate?: string,
   ): Promise<TodayActivityItem[]> {
     const targetDateStr = targetDate ?? this.getTodayIsoString();
+    this.assertAdvanceAllowed(targetDateStr);
 
     const activitiesQuery = `
       SELECT 
@@ -191,6 +277,7 @@ export class ActivitiesService {
         a.description,
         a.activity_type AS "activityType",
         a.recurrence_pattern AS "recurrencePattern",
+        a.due_date::text AS "dueDate",
         a.xp_reward AS "xpReward",
         a.assigned_to AS "assignedTo",
         u.username AS "assignedUsername",
@@ -224,6 +311,7 @@ export class ActivitiesService {
       description: row.description,
       activityType: row.activityType,
       recurrencePattern: row.recurrencePattern ?? null,
+      dueDate: row.dueDate ?? null,
       xpReward: Number(row.xpReward),
       assignedTo: row.assignedTo,
       assignedUsername: row.assignedUsername,
@@ -347,9 +435,12 @@ export class ActivitiesService {
         throw new NotFoundException(GAMIFICATION_MESSAGES.ACTIVITY_NOT_IN_PROJECT);
       }
 
+      this.assertAdvanceAllowed(targetDate, activity);
       await this.validateAssignmentPermissions(manager, projectId, activity, actingUserId);
 
       const beneficiaryUserId = activity.assignedTo ?? actingUserId;
+      // Adelantar una tarea futura cuenta para hoy: la racha avanza por el día en que de verdad se hizo.
+      const streakDay = streakDayFor(targetDate, this.getTodayIsoString());
 
       const log = await this.lockOrCreateActivityLog(
         manager,
@@ -375,10 +466,10 @@ export class ActivitiesService {
       // Congeladores de racha: cada uno cubre un día perdido (solo se gastan si alcanzan para todos).
       let freezesUsed = 0;
       let lastCompleted: string | Date | null = user.lastCompletedDate;
-      if (rewarded && user.currentStreak > 0 && missedDays(user.lastCompletedDate, targetDate) > 0) {
+      if (rewarded && user.currentStreak > 0 && missedDays(user.lastCompletedDate, streakDay) > 0) {
         const bridge = bridgeStreak({
           lastCompletedDate: user.lastCompletedDate,
-          executionDate: targetDate,
+          executionDate: streakDay,
           currentStreak: user.currentStreak,
           freezes: await this.freezeCount(manager, beneficiaryUserId),
           restDayOn: user.restDayOn,
@@ -393,7 +484,7 @@ export class ActivitiesService {
       const progress = rewarded
         ? this.gamificationCalculator.calculateGamificationProgress(
             lastCompleted,
-            targetDate,
+            streakDay,
             user.currentStreak,
             activity.xpReward,
             user.totalXp,
@@ -416,7 +507,7 @@ export class ActivitiesService {
         user.totalXp = progress.newTotalXp;
         user.currentLevel = progress.newLevel;
         user.currentStreak = progress.newStreak;
-        user.lastCompletedDate = targetDate;
+        user.lastCompletedDate = streakDay;
         await manager.save(User, user);
 
         // Mismas transacción y bloqueo que el XP: el libro y el saldo nunca se desfasan.
@@ -475,6 +566,7 @@ export class ActivitiesService {
         throw new NotFoundException(GAMIFICATION_MESSAGES.ACTIVITY_NOT_IN_PROJECT);
       }
 
+      this.assertAdvanceAllowed(targetDate, activity);
       await this.validateAssignmentPermissions(manager, projectId, activity, actingUserId);
 
       const log = await this.lockOrCreateActivityLog(
@@ -499,6 +591,17 @@ export class ActivitiesService {
         executionDate: log.executionDate,
       };
     });
+  }
+
+  /** Rechaza fechas más allá de la ventana para adelantar; en una fecha futura, la actividad debe tocar ese día. */
+  private assertAdvanceAllowed(targetDate: string, activity?: Activity): void {
+    const today = this.getTodayIsoString();
+    if (isBeyondAdvanceWindow(targetDate, today)) {
+      throw new BadRequestException(ACTIVITY_MESSAGES.DATE_TOO_FAR_AHEAD);
+    }
+    if (activity && daysAhead(targetDate, today) > 0 && !this.recurrenceEvaluator.shouldExecuteOnDate(activity, targetDate)) {
+      throw new BadRequestException(ACTIVITY_MESSAGES.NOT_SCHEDULED_ON_DATE);
+    }
   }
 
   private async validateAssignmentPermissions(
@@ -629,6 +732,7 @@ export class ActivitiesService {
         a.description,
         a.activity_type AS "activityType",
         a.recurrence_pattern AS "recurrencePattern",
+        a.due_date::text AS "dueDate",
         a.xp_reward AS "xpReward",
         a.assigned_to AS "assignedTo",
         u.username AS "assignedUsername",
@@ -655,6 +759,7 @@ export class ActivitiesService {
       description: row.description,
       activityType: row.activityType,
       recurrencePattern: row.recurrencePattern ?? null,
+      dueDate: row.dueDate ?? null,
       xpReward: Number(row.xpReward),
       assignedTo: row.assignedTo,
       assignedUsername: row.assignedUsername,

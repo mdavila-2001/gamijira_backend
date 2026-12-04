@@ -9,6 +9,7 @@ export interface TodayActivityItem {
   description: string | null;
   activityType: ActivityType;
   recurrencePattern: RecurrencePatternDto | null;
+  dueDate?: string | null;
   xpReward: number;
   assignedTo: string | null;
   assignedUsername: string | null;

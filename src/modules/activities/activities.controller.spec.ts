@@ -11,6 +11,7 @@ import { TodayActivityItem } from './dto/activity-response.dto.js';
 import { CompleteActivityDto } from './dto/complete-activity.dto.js';
 import { CompletionResponseDto } from './dto/completion-response.dto.js';
 import { CreateActivityDto } from './dto/create-activity.dto.js';
+import { UpdateActivityDto } from './dto/update-activity.dto.js';
 import { Activity } from './entities/activity.entity.js';
 import { ActivitiesService } from './services/activities.service.js';
 
@@ -18,6 +19,7 @@ describe('ActivitiesController', () => {
   let controller: ActivitiesController;
   let service: {
     createActivity: ReturnType<typeof vi.fn>;
+    updateActivity: ReturnType<typeof vi.fn>;
     getTodayActivities: ReturnType<typeof vi.fn>;
     listProjectActivities: ReturnType<typeof vi.fn>;
     completeActivity: ReturnType<typeof vi.fn>;
@@ -31,6 +33,7 @@ describe('ActivitiesController', () => {
   beforeEach(async () => {
     service = {
       createActivity: vi.fn(),
+      updateActivity: vi.fn(),
       getTodayActivities: vi.fn(),
       listProjectActivities: vi.fn(),
       completeActivity: vi.fn(),
@@ -53,6 +56,42 @@ describe('ActivitiesController', () => {
       .compile();
 
     controller = module.get<ActivitiesController>(ActivitiesController);
+  });
+
+  describe('update', () => {
+    it('should delegate activity update to ActivitiesService', async () => {
+      const dto: UpdateActivityDto = {
+        title: 'Updated PR Review',
+        activityType: ActivityType.ONCE,
+        dueDate: '2026-11-08',
+      };
+
+      const mockActivity: Activity = {
+        id: activityId,
+        projectId,
+        assignedTo: null,
+        title: 'Updated PR Review',
+        description: null,
+        activityType: ActivityType.ONCE,
+        recurrencePattern: null,
+        dueDate: '2026-11-08',
+        xpReward: 50,
+        isActive: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+
+      service.updateActivity.mockResolvedValue(mockActivity);
+
+      const result = await controller.update(projectId, activityId, SystemRole.USER, dto);
+      expect(service.updateActivity).toHaveBeenCalledWith(
+        projectId,
+        activityId,
+        dto,
+        SystemRole.USER,
+      );
+      expect(result).toEqual(mockActivity);
+    });
   });
 
   describe('updateStatus', () => {

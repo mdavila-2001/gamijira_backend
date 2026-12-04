@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import { afterEach, describe, beforeEach, it, expect, vi } from 'vitest';
@@ -20,6 +21,7 @@ import { ProjectMember } from '../../projects/entities/project-member.entity.js'
 import { User } from '../../users/entities/user.entity.js';
 import { CompleteActivityDto } from '../dto/complete-activity.dto.js';
 import { CreateActivityDto } from '../dto/create-activity.dto.js';
+import { UpdateActivityDto } from '../dto/update-activity.dto.js';
 import { ActivityLog } from '../entities/activity-log.entity.js';
 import { Activity } from '../entities/activity.entity.js';
 import { ActivitiesService } from './activities.service.js';
@@ -31,6 +33,7 @@ describe('ActivitiesService', () => {
     create: ReturnType<typeof vi.fn>;
     save: ReturnType<typeof vi.fn>;
     find: ReturnType<typeof vi.fn>;
+    findOne: ReturnType<typeof vi.fn>;
   };
   let dataSource: {
     query: ReturnType<typeof vi.fn>;
@@ -54,6 +57,7 @@ describe('ActivitiesService', () => {
       create: vi.fn(),
       save: vi.fn(),
       find: vi.fn(),
+      findOne: vi.fn(),
     };
     dataSource = {
       query: vi.fn(),
@@ -662,6 +666,83 @@ describe('ActivitiesService', () => {
     });
   });
 
+  describe('adelantar tareas de días siguientes', () => {
+    // Hoy es lunes 2026-11-02 (UTC).
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-11-02T12:00:00Z'));
+      const real = new RecurrenceEvaluatorService();
+      recurrenceEvaluator.shouldExecuteOnDate.mockImplementation((a: Activity, d: string) => real.shouldExecuteOnDate(a, d));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const activityFor = (pattern: Activity['recurrencePattern']): Activity => ({
+      id: 'act-ahead',
+      projectId,
+      assignedTo: null,
+      title: 'Adelantable',
+      description: null,
+      activityType: ActivityType.RECURRING,
+      recurrencePattern: pattern,
+      dueDate: null,
+      xpReward: 100,
+      isActive: true,
+      createdAt: new Date('2026-10-01T08:00:00Z'),
+      updatedAt: new Date(),
+    });
+
+    /** Completa con racha 3 y último día ayer; devuelve el resultado y el usuario que se guardó. */
+    const completeOn = async (executionDate: string, pattern: Activity['recurrencePattern'] = { freq: RecurrenceFrequency.DAILY }) => {
+      const log = {
+        id: 'log-ahead', activityId: 'act-ahead', userId: assignedUserId, executionDate,
+        status: LogStatus.PENDING, xpEarned: 0, completedAt: null, statusChangedAt: null, createdAt: new Date(),
+      } as ActivityLog;
+      const user = {
+        id: assignedUserId, totalXp: 500, currentLevel: 3, currentStreak: 3, coinBalance: 0,
+        restDayOn: null, lastCompletedDate: '2026-11-01',
+      } as User;
+      let qb = 0;
+      const manager = {
+        findOne: vi.fn().mockResolvedValue(activityFor(pattern)),
+        createQueryBuilder: vi.fn().mockReturnValue({
+          setLock: vi.fn().mockReturnThis(),
+          where: vi.fn().mockReturnThis(),
+          getOne: vi.fn().mockImplementation(() => Promise.resolve(++qb === 1 ? log : user)),
+        }),
+        save: vi.fn().mockImplementation((_c, e) => Promise.resolve(e)),
+      } as unknown as EntityManager;
+      dataSource.transaction.mockImplementation(async (cb) => cb(manager));
+      const result = await service.completeActivity(projectId, 'act-ahead', assignedUserId, { executionDate });
+      return { result, user };
+    };
+
+    it('completar la tarea de pasado mañana cuenta para hoy: la racha sube a 4 y el último día es hoy, no el futuro', async () => {
+      const { result, user } = await completeOn('2026-11-04');
+
+      expect(result).toMatchObject({ status: LogStatus.COMPLETED, currentStreak: 4, xpEarned: 120 });
+      expect(user.lastCompletedDate).toBe('2026-11-02');
+    });
+
+    it('rechaza una fecha más allá de 7 días', async () => {
+      await expect(completeOn('2026-11-10')).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('rechaza adelantar una ocurrencia que no está programada ese día', async () => {
+      // Semanal solo los lunes (1); el miércoles 2026-11-04 no toca.
+      await expect(completeOn('2026-11-04', { freq: RecurrenceFrequency.WEEKLY, days: [1] })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+
+    it('las vistas del día rechazan fechas más allá de la ventana sin crear registros', async () => {
+      await expect(service.getMyDailyActivities(assignedUserId, '2026-11-10')).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.getTodayActivities(projectId, '2026-11-10')).rejects.toBeInstanceOf(BadRequestException);
+      expect(dataSource.query).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getMyDailyActivities', () => {
     it('should query user projects activities, instantiate logs and return consolidated items with projectId', async () => {
       const targetDate = '2026-11-11';
@@ -919,6 +1000,122 @@ describe('ActivitiesService', () => {
           status: LogStatus.IN_PROGRESS,
         }),
       ).rejects.toThrow(GAMIFICATION_MESSAGES.ACTIVITY_NOT_IN_PROJECT);
+    });
+  });
+
+  describe('updateActivity', () => {
+    const existingActivity: Activity = {
+      id: 'act-edit-1',
+      projectId,
+      assignedTo: null,
+      title: 'Título original',
+      description: 'Descripción original',
+      activityType: ActivityType.ONCE,
+      recurrencePattern: null,
+      dueDate: '2026-12-10',
+      xpReward: 50,
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    it('should update activity and insert today log idempotently when it executes today', async () => {
+      const todayStr = service.getTodayIsoString();
+      const dto: UpdateActivityDto = {
+        title: 'Título actualizado',
+        description: '   ',
+        activityType: ActivityType.ONCE,
+        dueDate: todayStr,
+        assignedTo: assignedUserId,
+      };
+
+      activityRepository.findOne.mockResolvedValue(existingActivity);
+      dataSource.query
+        .mockResolvedValueOnce([{ '?column?': 1 }])
+        .mockResolvedValueOnce(undefined);
+      activityRepository.save.mockImplementation((entity: Activity) => Promise.resolve(entity));
+      recurrenceEvaluator.shouldExecuteOnDate.mockReturnValue(true);
+
+      const result = await service.updateActivity(
+        projectId,
+        'act-edit-1',
+        dto,
+        SystemRole.USER,
+      );
+
+      expect(result.title).toBe('Título actualizado');
+      expect(result.description).toBeNull();
+      expect(result.dueDate).toBe(todayStr);
+      expect(result.assignedTo).toBe(assignedUserId);
+      expect(dataSource.query).toHaveBeenCalledWith(
+        expect.stringContaining('ON CONFLICT (activity_id, execution_date) DO NOTHING'),
+        ['act-edit-1', assignedUserId, todayStr],
+      );
+    });
+
+    it('should reject xpReward update from non-admin users', async () => {
+      await expect(
+        service.updateActivity(
+          projectId,
+          'act-edit-1',
+          { xpReward: 200 },
+          SystemRole.USER,
+        ),
+      ).rejects.toThrow(new ForbiddenException(ACTIVITY_MESSAGES.XP_REWARD_ADMIN_ONLY));
+      expect(activityRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('should throw NotFoundException when activity does not exist in project', async () => {
+      activityRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.updateActivity(projectId, 'missing-id', { title: 'Nuevo' }, SystemRole.USER),
+      ).rejects.toThrow(new NotFoundException(GAMIFICATION_MESSAGES.ACTIVITY_NOT_IN_PROJECT));
+    });
+
+    it('should reject switching to ONCE without dueDate or WEEKLY without days', async () => {
+      activityRepository.findOne.mockResolvedValue(
+        Object.assign(new Activity(), existingActivity, {
+          activityType: ActivityType.RECURRING,
+          recurrencePattern: { freq: RecurrenceFrequency.DAILY },
+          dueDate: null,
+        }),
+      );
+
+      await expect(
+        service.updateActivity(
+          projectId,
+          'act-edit-1',
+          { activityType: ActivityType.ONCE, dueDate: null },
+          SystemRole.USER,
+        ),
+      ).rejects.toThrow(new BadRequestException(ACTIVITY_MESSAGES.DUE_DATE_REQUIRED));
+
+      await expect(
+        service.updateActivity(
+          projectId,
+          'act-edit-1',
+          {
+            activityType: ActivityType.RECURRING,
+            recurrencePattern: { freq: RecurrenceFrequency.WEEKLY, days: [] },
+          },
+          SystemRole.USER,
+        ),
+      ).rejects.toThrow(new BadRequestException(ACTIVITY_MESSAGES.WEEKLY_DAYS_REQUIRED));
+    });
+
+    it('should reject assigning a user who is not a project member', async () => {
+      activityRepository.findOne.mockResolvedValue(existingActivity);
+      dataSource.query.mockResolvedValueOnce([]);
+
+      await expect(
+        service.updateActivity(
+          projectId,
+          'act-edit-1',
+          { assignedTo: 'non-member-id' },
+          SystemRole.USER,
+        ),
+      ).rejects.toThrow(new BadRequestException(ACTIVITY_MESSAGES.ASSIGNED_USER_NOT_MEMBER));
     });
   });
 });
